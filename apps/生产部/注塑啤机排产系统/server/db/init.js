@@ -400,10 +400,12 @@ function initDatabase() {
     ['applicant',                'TEXT'],  // 入仓申请人
     ['dept_supervisor',          'TEXT'],  // 部门主管
     ['warehouse_keeper',         'TEXT'],  // 仓管
+    ['source_order_id',          'INTEGER'], // 关联的生产订单
   ];
   for (const [col, type] of piWhExtras) {
     try { db.prepare(`ALTER TABLE pi_warehouse_orders ADD COLUMN ${col} ${type}`).run(); } catch(e){}
   }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_piwh_source_order ON pi_warehouse_orders(source_order_id)');
 
   initErpReceiptReview(db);
   // Names travel independently from the immutable ERP mold/source identity.

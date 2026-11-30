@@ -12,6 +12,7 @@ const db = require('../db/connection');
 initDatabase();
 const app = express();
 app.use(express.json());
+app.use('/api/orders', require('../routes/orders'));
 app.use('/api/warehouse-orders', require('../routes/warehouseOrders'));
 let server, origin;
 test.before(async () => {
@@ -69,4 +70,26 @@ test('并发保存不能超过余额，手填历史单不猜测关联', async ()
   const results = await Promise.all([1, 2].map(() => request('', 'POST', { workshop: 'C', source_order_id: id, delivery_shots: 60 })));
   assert.deepEqual(results.map(x => x.status).sort(), [200, 409]);
   assert.equal((await options('C')).find(x => x.id === id).remaining_shots, 40);
+});
+
+test('已关联的订单不能删除或减到已送数量以下，车间清空须保持整批一致', async () => {
+  const spare = addOrder('pending', 'W');
+  const id = addOrder('pending', 'W');
+  const receipt = await request('', 'POST', { workshop: 'W', source_order_id: id, delivery_shots: 40 });
+  assert.equal(receipt.status, 200);
+  async function change(path, method, data) {
+    const res = await fetch(origin + '/api/orders/' + path, {
+      method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+    });
+    return res.status;
+  }
+  assert.equal(await change(id, 'PUT', { quantity_needed: 39 }), 409);
+  assert.equal(await change(id, 'DELETE'), 409);
+  assert.equal(await change('?workshop=W', 'DELETE'), 409);
+  assert.deepEqual(new Set((await options('W')).map(row => row.id)), new Set([spare, id]));
+  assert.equal(await change(id, 'PUT', { quantity_needed: 40 }), 200);
+  assert.equal((await options('W')).some(row => row.id === id), false);
+  assert.equal((await request('/' + receipt.body.id, 'DELETE')).status, 200);
+  assert.equal(await change('?workshop=W', 'DELETE'), 200);
+  assert.deepEqual(await options('W'), []);
 });

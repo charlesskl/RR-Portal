@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import * as XLSX from 'xlsx'
 import { applyShipmentImport } from './shipmentImportApply'
-import { parseShipmentWorkbook } from './shipmentImport'
+import { matchShipmentMaterial, parseShipmentWorkbook } from './shipmentImport'
 import { consolidateShipmentItems } from './shipmentConsolidation'
 import { buildCustomsWorkbook } from './customsExport'
 
@@ -26,6 +26,17 @@ it.each([undefined, '', '00017-NEW'])('已关联出库重新导入编码 %s，�
   expect(next.material_snapshot?.material_code ?? master.material_code).toBe(code || master.material_code)
   expect(next).toMatchObject(row)
   expect(master.material_code).toBe('00001-OLD')
+})
+
+it.each([undefined, '', '00017-NEW'])('未关联明细重新导入编码 %s，空单元格应保留本单编码', code => {
+  const item = imported(code)
+  const matched = matchShipmentMaterial(item.material_snapshot, [master])
+  expect(matched.matches).toBe(1)
+  const snapshot = { ...master, material_code: '00002-LOCAL' }
+  const existing = { ...row, outbound_id: undefined, material_id: -1, material_snapshot: snapshot }
+  const [next] = applyShipmentImport([existing], new Map([[-1, snapshot]]),
+    [{ ...item, material_snapshot: matched.material }], [0])
+  expect(next.material_snapshot?.material_code).toBe(code || snapshot.material_code)
 })
 
 it('物料 ID 相同但导入编码不同的快照分别显示，不丢失任一批次编码', () => {

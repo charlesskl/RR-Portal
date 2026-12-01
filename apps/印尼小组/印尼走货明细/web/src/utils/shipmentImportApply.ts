@@ -37,6 +37,9 @@ export function applyShipmentImport(existing: readonly ExistingShipmentImportRow
     if (!old.outbound_id) {
       const provided = Object.fromEntries(Object.entries(importValues(row)).filter(([, value]) => present(value)))
       const snapshot = mergeShipmentImportMaterial(material, row.material_snapshot)
+      if (material?.material_code && row._fileMaterialFields && !row._fileMaterialFields.includes('material_code')) {
+        snapshot.material_code = material.material_code
+      }
       // A catalog fallback is not a successfully read file image. Missing,
       // unreadable or ambiguous file pictures must retain this shipment's image.
       if (row._fileMaterialFields && !row._fileMaterialFields.includes('image')) {

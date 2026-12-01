@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { expect, it, vi } from 'vitest'
-import { linkShipmentOutboundBatches } from './shipmentOutboundBatchLink'
+import { linkShipmentOutboundBatches, replaceShipmentOutboundBatches } from './shipmentOutboundBatchLink'
 import { consolidateShipmentItems } from './shipmentConsolidation'
 import { parseShipmentPacking } from './shipmentWeight'
 import { cartonLayout } from './shipmentOrder'
@@ -30,7 +30,7 @@ function setup() {
   const row = { _rowKey: 1, material_id: 66, qty: 2, kg: .2, cartons: 1 }
   const state = {
     linkRowKey: 1, linkSelected: [7], linkQuantities: { 7: 2 } as Record<number, number>, linkConfirmed: true, linkBusy: false, linkRequest: { current: 1 },
-    editing: { id: 11 }, linkRows: [source], linkShipmentOutboundBatches, createCartonGroupId: () => 'batch-test',
+    editing: { id: 11 }, linkRows: [source], linkShipmentOutboundBatches, replaceShipmentOutboundBatches, createCartonGroupId: () => 'batch-test',
     sheetRevision: { current: { rawItems: [row], matMap: new Map([[66, material]]) } },
     api: { get: vi.fn(async (url: string) => ({ data: url === '/outbound/allocatable' ? [source] : [material] })) },
     setLinkBusy: vi.fn(), setLinkRows: vi.fn(), setLinkConfirmed: vi.fn(), setMatMap: vi.fn(), setItems: vi.fn(),
@@ -45,6 +45,18 @@ it('refreshes balance and binds the existing row in editor only, without API wri
   expect(state.setItems.mock.calls[0][0]).toEqual([expect.objectContaining({ _rowKey: 1, material_id: 66, outbound_id: 7, qty: 2, kg: .2, cartons: 1 })])
   expect(state.setEditorDirty).toHaveBeenCalledWith(true)
   expect(state.closeOutboundLink).toHaveBeenCalledOnce()
+})
+it('更换已有来源时只更新草稿，重新刷新余额并带入新 PO/单价，取消不改动原行', async () => {
+  const { state, source, run } = setup()
+  const original = state.sheetRevision.current.rawItems[0]
+  Object.assign(original, { outbound_id: 6, po_no: 'OLD-PO', price: 99 })
+  Object.assign(source, { price: 3 })
+  const before = structuredClone(original)
+  await run()
+  expect(state.setItems.mock.calls[0][0][0]).toMatchObject({ outbound_id: 7, po_no: source.po_no, price: 3, qty: 2, kg: .2, cartons: 1 })
+  expect(original).toEqual(before)
+  expect(state.api.get.mock.calls[0][0]).toBe('/outbound/allocatable')
+  expect(state.message.success).toHaveBeenCalledWith(expect.stringContaining('更换为'))
 })
 it('关联后使用出库收费比例，但不减少原有走货数量和重量', async () => {
   const { state, source, run } = setup()

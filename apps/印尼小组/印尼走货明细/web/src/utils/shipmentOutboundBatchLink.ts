@@ -37,6 +37,7 @@ function splitWeight(total: number, quantities: number[]): number[] {
 export function linkShipmentOutboundBatches<T extends BatchRow>(
   rows: readonly T[], rowKey: number, allocations: readonly ShipmentOutboundAllocation[],
   material: Material, materials: ReadonlyMap<number, Material>, groupId: string,
+  options: { preserveWeight?: boolean } = {},
 ): T[] {
   const row = rows.find(item => item._rowKey === rowKey)
   if (!row) throw new Error('明细已变化，请重新打开关联出库')
@@ -70,7 +71,7 @@ export function linkShipmentOutboundBatches<T extends BatchRow>(
   const declarationUnit = shipmentQuantityUnit(currentMaterial.unit_kg || 'KGM')
   if (['PCE', 'SET', 'MTR'].includes(declarationUnit) && weight > 0 && Math.abs(weight - total) > 1e-8)
     throw new Error('本行按件数申报，申报数量与送货数量不一致，请先核对')
-  const totalWeight = weight > 0 ? weight
+  const totalWeight = options.preserveWeight ? weight : weight > 0 ? weight
     : shipmentKgWeight(currentMaterial.unit_kg, total, currentMaterial.net_per_pc, currentMaterial.name_zh)
   const weights = splitWeight(totalWeight, quantities)
   const linked = allocations.map(({ source }, index) => {
@@ -98,4 +99,22 @@ export function linkShipmentOutboundBatches<T extends BatchRow>(
     })
   }
   return rows.flatMap(item => item._rowKey === rowKey ? linked : [item])
+}
+
+/** Replace one original allocation, never all sources of a consolidated row. */
+export function replaceShipmentOutboundBatches<T extends BatchRow>(
+  rows: readonly T[], rowKey: number, allocations: readonly ShipmentOutboundAllocation[],
+  material: Material, materials: ReadonlyMap<number, Material>, groupId: string,
+): T[] {
+  const row = rows.find(item => item._rowKey === rowKey)
+  if (!row?.outbound_id) throw new Error('原出库关联已变化，请重新打开更换批次')
+  const identity = row.material_snapshot?.id || row.material_id
+  if (!(Number(identity) > 0) || identity !== material.id)
+    throw new Error('只能更换同一物料 ID 的出库批次')
+  if (allocations.some(({ source }) => source.price == null))
+    throw new Error('新出库批次缺少采购单价，请补齐后再更换，不能沿用旧批次单价')
+  // Release only this allocation in the draft. The server excludes the current
+  // shipment from balances; other drafts in this container still consume stock.
+  const draft = rows.map(item => item._rowKey === rowKey ? { ...item, outbound_id: undefined } : item)
+  return linkShipmentOutboundBatches(draft, rowKey, allocations, material, materials, groupId, { preserveWeight: true })
 }

@@ -128,16 +128,31 @@ test('unknown marks, missing weight values and multiple decimal separators still
  }
 });
 
-test('checkmarked weight rows reach goods preview while counted inspection quantity still needs explicit input',async()=>{
+test('checked weight column values flow into forms and save decimals directly without using cumulative or packaging values',async()=>{
  const app=path.join(__dirname,'..'),front=fs.readFileSync(path.join(app,'frontend-ocr-rotation.test.js'),'utf8'),end=front.indexOf("test('manual rotations");
  const context={require,__dirname:app,Buffer,AbortController,setImmediate,console};vm.runInNewContext(front.slice(0,end)+';this.make=fixture;',context);
  const fields=runtime().parse(checkedWeights),x=context.make();x.upload();x.responses.push({ok:true,fields,rawText:checkedWeights,needsManualReview:true});x.b.ctx.openAddModal();
  await x.b.ctx.startOcr();x.b.ctx.getSupplierOptions=()=>['合成供应商有限公司'];x.b.ctx.applyOcrToForm();
- assert.equal(x.b.ctx.__qcAiResult.items.length,4);assert.match(x.b.elements.get('ocrItemsPreview').innerHTML,/合成软陶片甲/);assert.match(x.b.elements.get('ocrItemsPreview').innerHTML,/2.2/);
- assert.equal(x.b.elements.get('f_productName').value,'合成软陶片甲');assert.equal(x.b.elements.get('f_productNo').value,'合成系列-Sky Castle');
- assert.equal(x.b.elements.get('f_qty').value,'');assert.match(x.b.elements.get('f_remark').value,/2.2 KG/);assert.match(x.b.elements.get('f_remark').value,/备品0.2KG/);
- assert.equal(x.b.ctx.saveRecord(),false);assert.equal(x.b.json('state.records').length,0);
- x.b.elements.get('f_qty').value='12';assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true,JSON.stringify(x.b.messages));
- assert.equal(x.b.elements.get('f_productName').value,'合成软陶片乙');assert.equal(x.b.elements.get('f_qty').value,'');assert.match(x.b.elements.get('f_remark').value,/3.8 KG/);
- assert.equal(x.b.json('state.records')[0].qty,12);assert.match(x.b.json('state.records')[0].remark,/2.2 KG/);
+ assert.equal(x.b.ctx.__qcAiResult.items.length,4);assert.match(x.b.elements.get('ocrItemsPreview').innerHTML,/合成软陶片甲/);
+ for(const [index,quantity]of ['2.2','3.8','1.0','15.0'].entries()) {
+  assert.equal(x.b.elements.get('f_qty').value,quantity);assert.equal(x.b.elements.get('f_qty').step,'any');
+  assert.doesNotMatch(x.b.elements.get('f_qty').value,/[√✓✔]/);assert.match(x.b.elements.get('f_remark').value,new RegExp(quantity+' KG'));
+  assert.equal(x.b.ctx.saveRecord({continueEntry:index<3}),true,JSON.stringify(x.b.messages));
+ }
+ assert.deepEqual(JSON.parse(JSON.stringify(x.b.json('state.records.map(r=>r.qty)'))),[2.2,3.8,1,15]);
+ assert.match(x.b.json('state.records')[0].remark,/备品0.2KG/);assert.match(x.b.json('state.records')[1].remark,/1.38KG/);
+ const first=x.b.json('state.records')[0];x.b.ctx.openEditModal(first.id);assert.equal(x.b.elements.get('f_qty').value,'2.2');
+ x.b.elements.get('f_qty').value='2.25';assert.equal(x.b.ctx.saveRecord(),true,JSON.stringify(x.b.messages));
+ assert.equal(x.b.json('state.records.find(r=>r.id==='+first.id+')').qty,2.25);
+ x.b.ctx.openAddModal();assert.notEqual(x.b.elements.get('f_qty').dataset.ocrDecimalQuantity,'1');
+ x.b.ctx._markOcrQuantity('2.2','PCS',true);assert.equal(x.b.elements.get('f_qty').dataset.ocrNeedsReview,'1');
+});
+test('a single verified weight item uses the same decimal form path while malformed edits remain blocked',async()=>{
+ const app=path.join(__dirname,'..'),front=fs.readFileSync(path.join(app,'frontend-ocr-rotation.test.js'),'utf8'),end=front.indexOf("test('manual rotations");
+ const context={require,__dirname:app,Buffer,AbortController,setImmediate,console};vm.runInNewContext(front.slice(0,end)+';this.make=fixture;',context);
+ const x=context.make(),fields=runtime().parse(checkedWeights);fields.items=fields.items.slice(0,1);x.upload();x.responses.push({ok:true,fields,rawText:checkedWeights,needsManualReview:true});x.b.ctx.openAddModal();
+ await x.b.ctx.startOcr();x.b.ctx.getSupplierOptions=()=>['合成供应商有限公司'];x.b.ctx.applyOcrToForm();
+ assert.equal(x.b.elements.get('f_qty').value,'2.2');assert.equal(x.b.elements.get('f_qty').dataset.ocrNeedsReview,'');
+ for(const invalid of ['', '2.2√','1.2.3','-2','1e3']) {x.b.elements.get('f_qty').value=invalid;assert.equal(x.b.ctx.saveRecord(),false,invalid);assert.equal(x.b.json('state.records').length,0);}
+ x.b.elements.get('f_qty').value='0.650';assert.equal(x.b.ctx.saveRecord(),true,JSON.stringify(x.b.messages));assert.equal(x.b.json('state.records')[0].qty,0.65);
 });

@@ -492,7 +492,7 @@ function parseDeliveryNote(text, options = {}) {
         fields.items.push(_pendingOcrItem(row)); continue;
       }
       fields.items.push({ productNo: code, productName: name, qty: quantity.replace(/[,，]/g, ''), unit: 'KG',
-        sourceRemark: remarkCol >= 0 ? cells[remarkCol] : '', quantityNeedsReview: true });
+        sourceRemark: remarkCol >= 0 ? cells[remarkCol] : '', weightQuantity: true, quantityNeedsReview: true });
     }
     if (!fields.items.length) fields.items.push(_pendingOcrItem(String(text || '')));
     fields.manualReviewRequired = true;

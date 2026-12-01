@@ -486,7 +486,8 @@ function parseDeliveryNote(text, options = {}) {
       if (sameHeader(cells)) continue;
       if (seqCol >= 0 && !/^\d+$/.test(cells[seqCol] || '')) { fields.items.push(_pendingOcrItem(row)); continue; }
       if (cells.length !== head.length) { fields.items.push(_pendingOcrItem(row)); continue; }
-      const quantity = cells[qtyCol], name = cells[nameCol], code = cells[codeCol];
+      // A single trailing check is a receipt annotation, only in the explicit KG quantity column.
+      const quantity = cells[qtyCol].replace(/\s*[√✓✔]\ufe0f?\s*$/u,''), name = cells[nameCol], code = cells[codeCol];
       if (!name || !/^(?:\d{1,3}(?:[,，]\d{3})+|\d+)(?:\.\d+)?$/.test(quantity)) {
         fields.items.push(_pendingOcrItem(row)); continue;
       }

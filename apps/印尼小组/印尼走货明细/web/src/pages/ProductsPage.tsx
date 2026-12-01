@@ -5,6 +5,7 @@ import {
   Row, Select, Space, Switch, Table, Tabs, Tag, Typography, App,
 } from 'antd'
 import { api, type Dictionaries, type Material, type Molding, type MoldingPart, type Product, type ProductDetail, type SupplierDict } from '../api/client'
+import { loadImportProductDetail } from '../api/importProductDetail'
 import { MATERIAL_CATEGORIES, inferMaterialCategory } from '../utils/engineeringImport'
 import { resolveMaterialTranslation } from '../utils/materialTranslate'
 import { mergeImportedMaterials, recommendMaterialChoices, resolveMaterialImport, type ImportChoice } from '../utils/materialImportMerge'
@@ -297,6 +298,8 @@ export default function ProductsPage() {
     try {
       const { importEngineeringFile } = await import('../utils/engineeringImport')
       const r = await importEngineeringFile(file, { hsDict: dicts.hs })
+      const existing = await loadImportProductDetail(r.code)
+      if (previousSession !== editorSession.current) return
       // 内嵌图片(dataURL) → 上传换 image_id（物料用 image_id；排模件直接把 image 换成 image_id 字符串）
       const matImg = r.materials.filter((m: any) => m.image && String(m.image).startsWith('data:'))
       const partImg = r.moldings.flatMap(md => (md.parts ?? [])).filter((p: any) => p.image && String(p.image).startsWith('data:'))
@@ -308,7 +311,6 @@ export default function ProductsPage() {
         ])
         message.info(`已识别并上传图片：物料 ${matImg.length} 张 / 排模件 ${partImg.length} 张`)
       }
-      const existing = rows.find(p => p.code === r.code)
       if (previousSession !== editorSession.current) { message.info('编辑货号已切换，未应用这次工程资料，请重新导入'); return }
       const session = ++editorSession.current
       importSession = session
@@ -320,10 +322,8 @@ export default function ProductsPage() {
       setTimeout(() => { if (session === editorSession.current) form.setFieldsValue({ code: r.code, name: r.name || existing?.name || '', customer: importedCustomer }) }, 0)
       // If existing, fetch current detail then merge (replace strategy)
       if (existing) {
-        const { data } = await api.get<ProductDetail>(`/products/by-code?code=${encodeURIComponent(r.code)}`)
-        if (session !== editorSession.current) return
         // 工程资料也按编码、规格和名称识别旧物料；歧义项不直接追加。
-        const existingMats = Array.isArray(data.materials) ? data.materials : []
+        const existingMats = existing.materials
         originalMaterialsRef.current = existingMats.map(m => ({ ...m }))
         const merged = mergeImportedMaterials(existingMats, r.materials, true)
         setMaterials(merged.rows)
@@ -351,7 +351,7 @@ export default function ProductsPage() {
           })
         }
         // Match the full style/color variant, not just the shared mold number.
-        const existingMoldings = Array.isArray(data.moldings) ? data.moldings : []
+        const existingMoldings = existing.moldings
         setMoldings(mergeImportedMoldings(existingMoldings, r.moldings))
       } else {
         originalMaterialsRef.current = []

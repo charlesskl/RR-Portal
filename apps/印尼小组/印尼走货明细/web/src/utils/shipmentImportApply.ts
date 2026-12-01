@@ -5,7 +5,7 @@ import { mergeShipmentImportMaterial, planShipmentImport, type ExistingShipmentI
 const linkedFields = ['cartons', 'carton_no', 'carton_group', 'qty_per_carton', 'weighing_qty', 'pallet',
   'customs_company', 'bl_head', 'contract_no', 'contract_date', 'invoice_no', 'invoice_date', 'product_use', 'formula_name'] as const
 const linkedMaterialFields = ['length', 'width', 'height', 'weight_per_carton', 'gross_per_pc', 'hs_cn', 'hs_id',
-  'name_en', 'image', 'shipment_images', 'import_source'] as const
+  'name_en', 'material_code', 'image', 'shipment_images', 'import_source'] as const
 const present = (value: unknown) => value != null && value !== ''
 function importValues(row: ShipmentImportItem) {
   const values = { ...row }

@@ -156,3 +156,18 @@ test('a single verified weight item uses the same decimal form path while malfor
  for(const invalid of ['', '2.2√','1.2.3','-2','1e3']) {x.b.elements.get('f_qty').value=invalid;assert.equal(x.b.ctx.saveRecord(),false,invalid);assert.equal(x.b.json('state.records').length,0);}
  x.b.elements.get('f_qty').value='0.650';assert.equal(x.b.ctx.saveRecord(),true,JSON.stringify(x.b.messages));assert.equal(x.b.json('state.records')[0].qty,0.65);
 });
+
+test('saved fractional KG uses the same AQL band as the inspection report', async () => {
+ const app=path.join(__dirname,'..'),front=fs.readFileSync(path.join(app,'frontend-ocr-rotation.test.js'),'utf8');
+ const context={require,__dirname:app,Buffer,AbortController,setImmediate,console};
+ vm.runInNewContext(front.slice(0,front.indexOf("test('manual rotations"))+';this.make=fixture;',context);
+ for (const [qty,sample] of [['0.65',2],['8.5',3],['15.1',5]]) {
+  const x=context.make(),fields=runtime().parse(checkedWeights.replace('2.2√',qty+'√'));
+  fields.items=fields.items.slice(0,1);
+  x.upload();x.responses.push({ok:true,fields,rawText:checkedWeights,needsManualReview:true});x.b.ctx.openAddModal();
+  await x.b.ctx.startOcr();x.b.ctx.getSupplierOptions=()=>['合成供应商有限公司'];x.b.ctx.applyOcrToForm();
+  assert.equal(x.b.ctx.saveRecord(),true);
+  assert.equal(x.b.json('state.records')[0].sampleQty,sample);
+  assert.equal(x.b.json('state.records')[0].qty,Number(qty));
+ }
+});

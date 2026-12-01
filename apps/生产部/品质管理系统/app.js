@@ -4126,7 +4126,7 @@ const _AQL_TABLE = [
 /* 按批量取 AQL 行 */
 function getAqlRowByLotSize(lotQty) {
   const q = Number(lotQty) || 0;
-  return _AQL_TABLE.find(r => q >= r.lo && q <= r.hi) || _AQL_TABLE[_AQL_TABLE.length - 1];
+  return _AQL_TABLE.find(r => q > 0 && q <= r.hi) || _AQL_TABLE[_AQL_TABLE.length - 1];
 }
 
 /* 按批量取推荐抽查数量 */
@@ -4909,7 +4909,7 @@ function _updateDefectSummary() {
 
   /* AQL 推荐抽查数量显示 */
   const qtyEl   = document.getElementById('f_qty');
-  const lotQty  = parseInt(qtyEl?.value) || 0;
+  const lotQty  = Number(qtyEl?.value) || 0;
   const sugEl   = document.getElementById('dsAqlSuggest');
   if (sugEl) sugEl.textContent = lotQty > 0 ? getAqlSampleSize(lotQty) : '—';
 
@@ -4961,7 +4961,7 @@ function onQtyChange() {
   const qtyEl    = document.getElementById('f_qty');
   const smpEl    = document.getElementById('f_sampleQty');
   if (!qtyEl || !smpEl) { calcRate(); return; }
-  const lotQty   = parseInt(qtyEl.value) || 0;
+  const lotQty   = Number(qtyEl.value) || 0;
   const suggest  = lotQty > 0 ? getAqlSampleSize(lotQty) : 0;
   /* 新增时（editingId===null）始终自动填入推荐值；
      编辑旧记录时若已手动修改则保留 */
@@ -4999,7 +4999,7 @@ function applyAqlSuggest() {
   const qtyEl = document.getElementById('f_qty');
   const smpEl = document.getElementById('f_sampleQty');
   if (!qtyEl || !smpEl) return;
-  const lotQty  = parseInt(qtyEl.value) || 0;
+  const lotQty  = Number(qtyEl.value) || 0;
   const suggest = getAqlSampleSize(lotQty);
   if (suggest > 0) {
     smpEl.value = suggest;

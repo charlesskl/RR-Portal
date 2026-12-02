@@ -28,8 +28,8 @@ import { shipmentDateOnly, shipmentPurchaseDates } from '../utils/shipmentDates'
 import { formatShipmentPallet, shipmentOptionalNumber } from '../utils/shipmentDisplay'
 import { applyMergedShipmentEdits, mergedFieldEditable, mergedSnapshotEditable, sharedPackingReadOnlyHint, supplementSourceReadOnlyHint, type MergedEditorRow } from '../utils/shipmentMergedEditor'
 import { shipmentSheetFields, type SheetEdit } from '../utils/shipmentSheet'
-import { remainingOutboundQuantity } from '../utils/shipmentOutboundLink'
-import { linkShipmentOutboundBatches } from '../utils/shipmentOutboundBatchLink'
+import { remainingOutboundQuantity, unlinkShipmentOutbound } from '../utils/shipmentOutboundLink'
+import { detachedShipmentPackingTotals, linkShipmentOutboundBatches, replaceShipmentOutboundBatches } from '../utils/shipmentOutboundBatchLink'
 import { outboundCandidates, planOutboundPull } from '../utils/shipmentOutboundRemaining'
 import { orderOutboundByShipmentImport } from '../utils/shipmentOutboundOrder'
 import type { ShipmentImportItem } from '../utils/shipmentImport'
@@ -636,6 +636,31 @@ export default function ShipmentsPage() {
     linkRequest.current++
     setLinkRowKey(null); setLinkRows([]); setLinkSelected([]); setLinkQuantities({}); setLinkConfirmed(false); setLinkBusy(false)
   }
+  function cancelOutboundLink(rowKey: number) {
+    if (saving || sheetEditing || editorLoadState.current !== 'ready') return
+    try {
+      const next = unlinkShipmentOutbound(items, rowKey)
+      setItems(next); setEditorDirty(true)
+      message.success('已解除本笔 OUT/PO 关联，明细和装箱资料保留；请保存走货单后释放占用')
+    } catch (error) { message.error(error instanceof Error ? error.message : '取消关联失败') }
+  }
+  function requestCancelOutboundLink(row: ShipmentItem) {
+    if (saving || sheetEditing || editorLoadState.current !== 'ready' || !row.outbound_id) return
+    const revision = { ...sheetRevision.current }
+    // Keep confirmation outside the virtual cell, which can unmount on refresh.
+    Modal.confirm({
+      title: `解除 OUT-${row.outbound_id} / ${row.po_no || '未填 PO'} 关联？`,
+      content: '保留本笔数量、重量和装箱资料；清除 OUT/PO、采购单价及计费基准。采购金额归零，保存走货单后释放占用。',
+      okText: '解除关联', cancelText: '继续保留', okButtonProps: { danger: true },
+      onOk: () => {
+        const current = sheetRevision.current
+        if (current.session !== revision.session || current.rawItems !== revision.rawItems || current.matMap !== revision.matMap) {
+          message.error('明细已变化，请重新核对后取消关联'); return
+        }
+        cancelOutboundLink(row._rowKey!)
+      },
+    })
+  }
   async function openOutboundLink(row: ShipmentItem) {
     const request = ++linkRequest.current
     setLinkRowKey(row._rowKey!); setLinkRows([]); setLinkSelected([]); setLinkQuantities({}); setLinkConfirmed(false); setLinkBusy(true)
@@ -643,7 +668,12 @@ export default function ShipmentsPage() {
     setLinkFilter(row.material_snapshot && !row.material_snapshot.id ? material?.product_code || material?.name_zh || '' : '')
     try {
       const { data } = await api.get<OutByMat[]>('/outbound/allocatable', { params: editing?.id ? { shipment_id: editing.id } : {} })
-      if (request === linkRequest.current) setLinkRows(Array.isArray(data) ? data : [])
+      if (request === linkRequest.current) {
+        setLinkRows(Array.isArray(data) ? data : [])
+        if (row.outbound_id && data.some(source => source.outbound_id === row.outbound_id)) {
+          setLinkSelected([row.outbound_id]); setLinkQuantities({ [row.outbound_id]: row.qty ?? null })
+        }
+      }
     } catch { /* API interceptor reports failure; stale candidates have been cleared. */ }
     finally { if (request === linkRequest.current) setLinkBusy(false) }
   }
@@ -677,9 +707,10 @@ export default function ShipmentsPage() {
         throw new Error('出库资料已更新，请核对后重新确认')
       }
       setLinkRows(data)
-      const next = linkShipmentOutboundBatches(revision.rawItems, linkRowKey,
+      const original = revision.rawItems.find(r => r._rowKey === linkRowKey)
+      if (!original) throw new Error('明细已变化，请重新打开关联出库')
+      const next = (original.outbound_id ? replaceShipmentOutboundBatches : linkShipmentOutboundBatches)(revision.rawItems, linkRowKey,
         sources.map(source => ({ source, qty: linkQuantities[source.outbound_id] ?? 0 })), material, revision.matMap, createCartonGroupId())
-      const original = revision.rawItems.find(r => r._rowKey === linkRowKey)!
       setMatMap(current => {
         const map = new Map(current)
         if (original.material_snapshot) map.delete(original.material_id!)
@@ -687,7 +718,7 @@ export default function ShipmentsPage() {
         return map
       })
       setItems(next); setEditorDirty(true); applyPartition(next); closeOutboundLink()
-      message.success(`已关联 ${sources.length} 笔出库，装箱资料已保留，请保存走货单`)
+      message.success(`已${original.outbound_id ? '更换为' : '关联'} ${sources.length} 笔出库，装箱资料已保留，请保存走货单`)
     } catch (error: any) { if (request === linkRequest.current) message.error(error?.message || '关联失败，请重试') }
     finally { if (request === linkRequest.current) setLinkBusy(false) }
   }
@@ -1067,9 +1098,10 @@ export default function ShipmentsPage() {
       } catch {}
     }
     const physicalBySource = new Map(consolidatedItems.flatMap(group => group.sources.map(source => [source._rowKey, group] as const)))
+    const detachedPacking = detachedShipmentPackingTotals(items, matMap)
     items.forEach((it, i) => {
       const tag = `行${i + 1}（物料#${it.material_id ?? '-'} ${it.formula_name ?? ''}）：`
-      const physical = it.material_snapshot?.shipment_outbound_link_group ? physicalBySource.get(it._rowKey) || it : it
+      const physical = detachedPacking.get(it._rowKey) || (it.material_snapshot?.shipment_outbound_link_group ? physicalBySource.get(it._rowKey) || it : it)
       if (!it.outbound_id) warn.push(tag + '未关联具体出库记录，不参与出库余额校验')
       if (!(Number(physical.kg) > 0)) hard.push(tag + '申报数量必须 > 0（按申报单位）')
       if (!(Number(it.qty) > 0)) hard.push(tag + '送货数量必须 > 0')
@@ -1662,7 +1694,14 @@ export default function ShipmentsPage() {
               {
                 title: '出库来源', dataIndex: 'outbound_id', width: 115,
                 render: (v, r) => v
-                  ? <Space size={0} wrap>{r.outbound_ids.map(id => <Tag key={id} bordered={false} color="blue">OUT-{id}</Tag>)}</Space>
+                  ? <Space direction="vertical" size={2}>{r.sources.map(source => <div key={source._rowKey}>
+                    <Tag bordered={false} color="blue">OUT-{source.outbound_id}</Tag>
+                    <Button type="link" size="small" disabled={saving || sheetEditing || editorLoad !== 'ready'}
+                      title={`仅更换本笔分配：${source.qty ?? 0}；其他批次保持不变`}
+                      onClick={() => openOutboundLink(source)}>更换批次</Button>
+                    <Button type="link" size="small" danger disabled={saving || sheetEditing || editorLoad !== 'ready'}
+                      onClick={() => requestCancelOutboundLink(source)}>取消关联</Button>
+                  </div>)}</Space>
                   : <Space direction="vertical" size={0}><Tag bordered={false}>未关联</Tag><Button type="link" size="small" onClick={() => openOutboundLink(r)}>关联出库</Button></Space>,
               },
               {
@@ -1826,9 +1865,10 @@ export default function ShipmentsPage() {
       </Modal>
 
       {/* 从出库拉物料 */}
-      <Modal open={linkRowKey != null} title="给当前明细关联出库（支持同物料多批次）" width="90vw"
+      <Modal open={linkRowKey != null} title={items.some(row => row._rowKey === linkRowKey && row.outbound_id)
+        ? '更换当前分配的出库批次（同一物料）' : '给当前明细关联出库（支持同物料多批次）'} width="90vw"
         onCancel={closeOutboundLink} onOk={confirmOutboundLink}
-        okText="确认物料并关联" cancelText="取消" okButtonProps={{ loading: linkBusy, disabled: !linkSelected.length || !linkConfirmed || linkBusy }} destroyOnClose>
+        okText={items.some(row => row._rowKey === linkRowKey && row.outbound_id) ? '确认更换批次' : '确认物料并关联'} cancelText="取消" okButtonProps={{ loading: linkBusy, disabled: !linkSelected.length || !linkConfirmed || linkBusy }} destroyOnClose>
         {(() => {
           const row = items.find(r => r._rowKey === linkRowKey)
           const m = row ? matMap.get(row.material_id!) : undefined
@@ -1837,6 +1877,7 @@ export default function ShipmentsPage() {
           const allocated = Number(linkSelected.reduce((sum, id) => sum + Number(linkQuantities[id] || 0), 0).toFixed(4))
           return <>
             <Typography.Paragraph>当前明细：{m?.product_code || '未填货号'} / {m?.name_zh || '未填物料'} / {m?.spec || '无规格'}；送货数量：{row?.qty ?? 0} {row?.purchase_unit || (isPaperRope(m?.name_zh) ? '米' : '个')}</Typography.Paragraph>
+            {row?.outbound_id && <Typography.Paragraph type="warning">当前来源：OUT-{row.outbound_id} / {row.po_no || '未填 PO'}。本次只替换这一笔分配，保留其数量、重量及装箱资料；新批次的采购单号、单价、币种和备品计费比例将重新带入，金额可能变化。确认后需保存走货单，其他已关联批次保持不变。</Typography.Paragraph>}
             <Typography.Paragraph type="secondary">可多选同一物料的出库批次，并填写各批次分配数量。已有数量和重量保持不变；数量为空时按分配合计带入。装箱资料保留，采购单号、单价和备品计费比例按各批次保留，保存后生效。</Typography.Paragraph>
             {row?.material_snapshot && <Typography.Paragraph type="warning">这是导入资料：请先确认下方所选物料与当前行一致。确认后绑定真实物料 ID，导入的装箱资料仍保留在本单，不写回物料库。</Typography.Paragraph>}
             <Input.Search allowClear disabled={linkBusy} value={linkFilter} placeholder="搜索货号 / 名称 / 规格 / PO；可清空搜索查看候选" style={{ width: 480, maxWidth: '100%', marginBottom: 12 }} onChange={e => setLinkFilter(e.target.value)} />

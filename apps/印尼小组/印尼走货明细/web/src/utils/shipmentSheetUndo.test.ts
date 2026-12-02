@@ -10,11 +10,12 @@ import { shipmentPackingAverageQty, shipmentWeightQuantity, shipmentKgWeight } f
 import { applyMergedShipmentEdits, mergedFieldEditable } from './shipmentMergedEditor'
 import { consolidateShipmentItems } from './shipmentConsolidation'
 import { shipmentSheetFields, sheetFillDownEdits } from './shipmentSheet'
+import { unlinkShipmentOutbound } from './shipmentOutboundLink'
 
 const source = readFileSync(new URL('../pages/ShipmentsPage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('ShipmentsPage.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 const names = new Set(['recordSheetUndo', 'resetSheetUndo', 'undoSheetEdit', 'redoSheetEdit', 'restoreSheetHistory', 'setItems', 'save', 'closeEditor', 'openEdit',
-  'openCreate', 'patchMatDim', 'kgForItem', 'writeMergedCells', 'effectiveWeighingQty', 'requestCloseEditor'])
+  'openCreate', 'patchMatDim', 'kgForItem', 'writeMergedCells', 'effectiveWeighingQty', 'requestCloseEditor', 'cancelOutboundLink', 'requestCancelOutboundLink'])
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && names.has(node.name?.text || '')) functions.push(node.getText(tree))
@@ -27,7 +28,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve()
 
 function fixture() {
   const state: any = {
-    Map, Set, structuredClone, dayjs, num: (value: any) => Number(value) || 0,
+    Map, Set, structuredClone, dayjs, unlinkShipmentOutbound, num: (value: any) => Number(value) || 0,
     shipmentDeclarationSaveError, shipmentPackingAverageQty, shipmentWeightQuantity, shipmentKgWeight, applyMergedShipmentEdits, mergedFieldEditable,
     editorSession: { current: 1 }, editorLoadState: { current: 'ready' }, savePending: { current: null },
     unacknowledgedSave: { current: false }, writtenMaterials: { current: new Map() },
@@ -80,6 +81,50 @@ function fixture() {
   const edit = (qty: number) => { state.nextQty = qty; run('setItems(rows => rows.map(row => ({ ...row, qty: nextQty, kg: nextQty }))); setEditorDirty(true)'); publish() }
   return { state, run, publish, edit }
 }
+
+it('取消 OUT/PO 只改草稿，可撤回；保存清空来源和费用并保留明细数量及装箱', async () => {
+  const f = fixture(), s = f.state
+  Object.assign(s.rawItems[0], { po_date: '2026-11-30', purchase_basis_id: 77, purchase_charge_limit: 1, purchase_charge_ratio: .5 })
+  s.editorDirty = false; f.publish(); const original = structuredClone(s.rawItems)
+  f.run('cancelOutboundLink(1)'); f.publish()
+  expect(s.rawItems).toHaveLength(1)
+  expect(s.rawItems[0]).toMatchObject({ qty: 1, kg: 1, cartons: 1, material_id: 8, po_no: '', po_date: '', price: 0 })
+  expect(s.rawItems[0].outbound_id).toBeUndefined()
+  expect(s.rawItems[0].purchase_basis_id).toBeUndefined()
+  expect(s.api.put).not.toHaveBeenCalled(); expect(s.editorDirty).toBe(true)
+  f.run('undoSheetEdit()'); f.publish()
+  expect(s.rawItems).toEqual(original); expect(s.editorDirty).toBe(false)
+  f.run('redoSheetEdit()'); f.publish()
+  expect(await f.run('save()')).toBe(true)
+  const sent = JSON.parse(JSON.stringify(s.api.put.mock.calls[0][1].items[0]))
+  expect(sent).toMatchObject({ material_id: 8, qty: 1, kg: 1, cartons: 1, po_no: '', po_date: null, price: 0 })
+  expect(sent).not.toHaveProperty('outbound_id'); expect(sent).not.toHaveProperty('purchase_basis_id')
+})
+
+it('保存失败保留已解除关联的草稿，重试不恢复旧 OUT/PO', async () => {
+  const f = fixture(), s = f.state
+  f.run('cancelOutboundLink(1)'); f.publish()
+  s.api.put.mockRejectedValueOnce(Error('synthetic failure'))
+  expect(await f.run('save()')).toBe(false)
+  expect(s.editorDirty).toBe(true); expect(s.rawItems[0].outbound_id).toBeUndefined()
+  s.api.put.mockResolvedValue({})
+  expect(await f.run('save()')).toBe(true)
+  expect(s.api.put.mock.calls[1][1].items[0]).toMatchObject({ po_no: '', price: 0, qty: 1 })
+})
+
+it('解除关联必须确认；确认期间明细或编辑票变化时拒绝旧操作', () => {
+  const f = fixture(), s = f.state
+  f.run('requestCancelOutboundLink(items[0])')
+  expect(s.rawItems[0].outbound_id).toBe(4)
+  const first = s.Modal.confirm.mock.calls[0][0]
+  expect(first).toMatchObject({ okText: '解除关联', cancelText: '继续保留' })
+  f.edit(2); first.onOk()
+  expect(s.rawItems[0].outbound_id).toBe(4)
+  expect(s.message.error).toHaveBeenCalledWith(expect.stringContaining('明细已变化'))
+  f.run('requestCancelOutboundLink(items[0])')
+  s.Modal.confirm.mock.calls[1][0].onOk(); f.publish()
+  expect(s.rawItems[0].outbound_id).toBeUndefined()
+})
 
 it('undo deep snapshots preserve every source, nested import image/metadata, zero/null and pending material fields', () => {
   const f = fixture(), s = f.state

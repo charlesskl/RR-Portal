@@ -1147,3 +1147,35 @@ test('non-JSON error body uses a readable fallback and server text remains plain
   assert.ok(c.ctx.document.getElementById('qcSyncNotice').textContent.includes('<img src=x onerror=alert(1)>'));
   assert.equal(c.ctx.document.getElementById('qcSyncNotice').innerHTML, '');
 });
+
+test('closing the visible archive notice leaves an archive added by another tab unacknowledged', async () => {
+  const { b, original } = await recoveryDraft({ initial: [versioned(1, 'old')], local: [versioned(1, 'edit')], server: [] });
+  b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+  const banner = b.ctx.document.getElementById('qcSyncNotice');
+  const close = banner.children.findLast(el => el.textContent === '关闭提示');
+  const another = prefix + 'pending_records_qc-admin_conflict_second';
+  b.store.set(another, original);
+  b.store.set(prefix + 'records_parked_qc-admin/second', another);
+  close.onclick();
+  assert.ok(!JSON.parse(b.store.get(prefix + 'records_parked_notice_qc-admin')).includes(another));
+  assert.notEqual(banner.style.display, 'none');
+  assert.equal(b.store.get(another), original);
+});
+
+test('starting another request keeps the failed account save visible without claiming a recoverable draft', async () => {
+  let finish;
+  const b = browser({ handler(url) {
+    if (url.includes('/api/users')) return { ok: false, status: 403, json: async () => ({ error: '账号未获保存' }) };
+    if (url.includes('/api/partners')) return new Promise(resolve => { finish = resolve; });
+  } });
+  assert.equal(await b.ctx.__QC_SAVE_USERS([admin]), false);
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /账号资料.*403.*账号未获保存/);
+  assert.doesNotMatch(b.ctx.__QC_SYNC_NOTICE, /草稿已保留/);
+  b.listeners[0]();
+  b.ctx._savePartners([]);
+  await tick();
+  assert.notEqual(b.ctx.document.getElementById('qcSyncNotice').style.display, 'none');
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /账号资料.*403.*账号未获保存/);
+  finish({ ok: true, status: 200 });
+  await tick();
+});

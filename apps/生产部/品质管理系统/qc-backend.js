@@ -79,6 +79,7 @@
   var hiddenDraftNotices = Object.create(null);
   var savedNoticeOpenFor = null;
   var savedNoticeClosable = false;
+  var syncNoticeHasError = false;
   function savedNoticeKey(owner) { return PREFIX + 'records_parked_notice_' + encodeURIComponent(owner); }
   function hiddenSavedDrafts(owner) {
     var key = savedNoticeKey(owner);
@@ -86,10 +87,10 @@
     try { var list = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(list) ? list : []; }
     catch (_) { return []; }
   }
-  function closeSavedNotice(owner) {
+  function closeSavedNotice(owner, visibleDrafts) {
     if (!savedNoticeClosable) return;
     if (!window.__QC_AUTH || window.__QC_AUTH.user.username !== owner || window.__QC_AUTH.company !== COMPANY) return;
-    var keys = savedConflictDrafts().map(function (draft) { return draft.backupKey; });
+    var keys = visibleDrafts.map(function (draft) { return draft.backupKey; });
     if (!keys.length) return;
     try { localStorage.setItem(savedNoticeKey(owner),JSON.stringify(keys)); delete hiddenDraftNotices[savedNoticeKey(owner)]; }
     catch (_) { hiddenDraftNotices[savedNoticeKey(owner)] = keys; }
@@ -116,7 +117,11 @@
   }
   function notice(message, error, quiet) {
     savedNoticeClosable = false;
-    if (blockedRecovery && recoveryIsCurrent() && message && message.indexOf('草稿') === -1) { message = recoveryMessage(); error = true; }
+    if (!error && window.__QC_AUTH && Object.keys(failedWrites).length) {
+      message = syncFailureMessage(); error = true; quiet = true;
+    }
+    if (recoveryIsCurrent() && (!error || !message || message.indexOf('草稿') === -1)) { message = recoveryMessage(); error = true; }
+    syncNoticeHasError = !!error;
     window.__QC_SYNC_NOTICE = message;
     /* 例行成功不弹 toast：应用自身已有「记录已添加 ✓」等提示，
        同步层的「服务器已保存修改」会把它覆盖掉。错误状态照常提示。 */
@@ -169,11 +174,17 @@
           var close = document.createElement('button'); close.type = 'button'; close.textContent = '关闭提示';
           close.className = 'btn-secondary'; close.style.marginLeft = '12px';
           close.setAttribute('title','只收起提醒，草稿备份继续保留');
-          close.onclick = function () { closeSavedNotice(owner); }; banner.appendChild(close);
+          close.onclick = function () { closeSavedNotice(owner, savedDrafts); }; banner.appendChild(close);
         }
       }
     }
   }
+  if (typeof window.addEventListener === 'function') window.addEventListener('storage', function (event) {
+    var auth = window.__QC_AUTH;
+    if (!auth || auth.company !== COMPANY || syncNoticeHasError || !event.key) return;
+    var owner = auth.user.username;
+    if (event.key.indexOf(parkedDraftPrefix(owner)) === 0 || event.key === savedNoticeKey(owner)) notice('', false);
+  });
   function clearAuth(message) {
     memoryCache = Object.create(null); cacheOwner = null; savedNoticeOpenFor = null;
     window.__QC_AUTH = null;
@@ -664,8 +675,11 @@
         url.indexOf('/api/partners') !== -1 ? '供应商与客户资料' : url.indexOf('/api/defects') !== -1 ? '不良描述库' : '修改';
       return label + (failure.status ? '（HTTP ' + failure.status + '）' : '') + '：' + (failure.error || '保存未确认，请保留页面后核对');
     });
-    return '服务器尚未保存部分修改。' + details.join('；') + '。未同步草稿已保留，请勿关闭或刷新。' +
-      (currentVolatileDraft() ? ' 本地草稿备份不可用，请保留此页面。' : '');
+    var hasRecords = Object.keys(failedWrites).some(function (url) { return url.indexOf('/api/records') !== -1; });
+    var nextStep = hasRecords
+      ? (currentVolatileDraft() ? '本地草稿备份不可用，请保留此页面。' : '请保留页面，重试验货记录同步。')
+      : '请回到对应资料核对并重新保存。';
+    return '服务器尚未保存部分修改。' + details.join('；') + '。' + nextStep;
   }
   function retryRecords(auth) {
     if (!auth || window.__QC_AUTH !== auth || recordRetryAuth === auth) return Promise.resolve(false);

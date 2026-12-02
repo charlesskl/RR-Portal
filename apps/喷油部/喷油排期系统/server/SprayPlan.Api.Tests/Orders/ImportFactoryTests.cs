@@ -17,8 +17,15 @@ public class ImportFactoryTests : IAsyncLifetime
         public string Header = "华登";
         public bool Multi;
         public string? Fixture;
+        public string? OcrPart;
         public List<PdfWord> Read(string token)
         {
+            if (OcrPart is not null)
+            {
+                static PdfWord W(string text, int x, int y) => new(1, text, x, x + 10, y - 5, y);
+                return [W("CMC2600139", 40, 800), W("数量", 360, 640), W("单价", 420, 640),
+                    W("11494", 44, 550), W(OcrPart, 125, 550), W("417", 360, 550), W("HK$0.14", 420, 550)];
+            }
             var file = Fixture ?? (Multi ? "words_xingxin_purchase_price_change.json" : "words_11494_p1.json");
             var words = JsonSerializer.Deserialize<List<PdfWord>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", file)), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
             words.RemoveAll(w => w.Text.Contains("华登") || w.Text.Contains("兴信"));
@@ -228,6 +235,31 @@ public class ImportFactoryTests : IAsyncLifetime
         (await x.PostAsJsonAsync($"/api/orders/{pendingId}/continue-parse", new { productId })).EnsureSuccessStatusCode();
         var completed = await x.GetFromJsonAsync<OrderDetail>($"/api/orders/{pendingId}");
         Assert.All(completed!.PartQtys, p => Assert.NotEmpty(p.ContractLines));
+    }
+
+    [Fact]
+    public async Task OcrPendingOrder_CanRetryAndRecoverTheOriginalQuantityAndPrice()
+    {
+        reader.OcrPart = "未匹配部位";
+        var draft = await Upload(x);
+        var pending = await x.PostAsJsonAsync("/api/orders/import-confirm",
+            Single(pending: true, token: draft.GetProperty("pdfToken").GetString()!));
+        pending.EnsureSuccessStatusCode();
+        var id = (await pending.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var productId = draft.GetProperty("productId").GetInt32();
+        var resume = $"/api/orders/{id}/continue-parse";
+        Assert.Equal(HttpStatusCode.BadRequest, (await x.PostAsJsonAsync(resume, new { productId })).StatusCode);
+        // Simulate adding the missing part before retrying the same stored file.
+        await factory.WithDbAsync(async db => {
+            db.ProductParts.Add(new ProductPart { ProductId = productId, PartName = reader.OcrPart });
+            await db.SaveChangesAsync();
+        });
+        (await x.PostAsJsonAsync(resume, new { productId })).EnsureSuccessStatusCode();
+        var order = await x.GetFromJsonAsync<OrderDetail>($"/api/orders/{id}");
+        var line = Assert.Single(Assert.Single(order!.PartQtys).ContractLines);
+        Assert.Equal(417, line.Quantity);
+        Assert.Equal(.14, line.UnitPrice);
+        Assert.Equal("未匹配部位", line.MaterialName);
     }
 
     [Fact]

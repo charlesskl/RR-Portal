@@ -22,8 +22,9 @@ public static class PdfTableExtractor
     // 表头各列的文本（顺序即从左到右）。用于定位列中心 X。
     private static readonly string[][] HeaderTexts =
     {
-        ["款号", "货号"], ["物料名称", "货物名称"], ["用料名称", "模具编号"], ["颜色", "颜色编号"],
-        ["单重G", "料型"], ["总重KG"], ["数量", "订单数量PCS"], ["单价", "加工单价"], ["金额(HK$)", "金额"], ["备注"]
+        ["款号", "货号"], ["物料名称", "货物名称"], ["用料名称", "料型"], ["颜色", "颜色编号"],
+        ["单重G"], ["总重KG"], ["数量", "订单数量PCS"], ["单价", "加工单价"], ["金额(HK$)", "金额"], ["备注"],
+        ["模具编号"], ["目标数"] // 只用于划分采购单列边界，不写入重量或需求。
     };
 
     // 视觉行聚类容差（同一视觉行的 Top 差不超过此值）。真实行内词 Top 差 < 3。
@@ -201,10 +202,11 @@ public static class PdfTableExtractor
         return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : (int?)null;
     }
 
-    private static double ParsePrice(string text)
+    private static decimal? ParseNumber(string text, bool currency = false)
     {
-        var s = text.Replace(",", "").Replace("HK$", "", StringComparison.OrdinalIgnoreCase).Trim();
-        return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value >= 0 ? value : 0;
+        var s = text.Trim();
+        if (currency && s.StartsWith("HK$", StringComparison.OrdinalIgnoreCase)) s = s[3..].Trim();
+        return decimal.TryParse(s, NumberStyles.Number, CultureInfo.InvariantCulture, out var n) ? n : null;
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -235,7 +237,7 @@ public static class PdfTableExtractor
                 .OrderByDescending(w => w.Top).ToList();
             // 空数量的明细也有单价；补成独立锚点，避免并入相邻物料。
             foreach (var priceWord in body.Where(w => geo.ColumnOf(w.CenterX) == geo.IdxUnitPrice
-                         && decimal.TryParse(w.Text.Replace(",", ""), out _)))
+                         && ParseNumber(w.Text, currency: true) is not null))
                 if (!anchors.Any(a => Math.Abs(a.Top - priceWord.Top) <= RowClusterTol)) anchors.Add(priceWord);
             anchors = anchors.OrderByDescending(w => w.Top).ToList();
             for (var i = 0; i < anchors.Count; i++)
@@ -256,14 +258,15 @@ public static class PdfTableExtractor
                 }
                 var name = string.Concat(Cell(geo.IdxItemName).Select(w => w.Text)).Trim();
                 if (currentProductNo.Length == 0 || name.Length == 0) continue;
-                var price = ParsePrice(string.Concat(Cell(geo.IdxUnitPrice).Select(w => w.Text)));
                 string Text(int column) => string.Join(" ", Cell(column).Select(w => w.Text)).Trim();
-                decimal? Number(int column) => decimal.TryParse(Text(column).Replace(",", ""),
-                    NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : null;
-                var quantity = ParseQty(string.Concat(Cell(geo.IdxQty).Select(w => w.Text)));
-                var detail = new ContractLine(currentProductNo, name, Text(2), Text(3), Number(4), Number(5),
-                    quantity, Cell(7).Count == 0 ? null : price, Number(8), Text(9));
-                result.Add(new ProductRawLine(currentProductNo, currentIsMa, name, quantity ?? 0, price, [detail]));
+                string Digits(int column) => string.Concat(Cell(column).Select(w => w.Text));
+                var amount = ParseNumber(Digits(8), currency: true);
+                var parsedPrice = ParseNumber(Digits(geo.IdxUnitPrice), currency: true);
+                double? price = parsedPrice >= 0 ? (double)parsedPrice.Value : null;
+                var quantity = ParseQty(Digits(geo.IdxQty));
+                var detail = new ContractLine(currentProductNo, name, Text(2), Text(3),
+                    ParseNumber(Digits(4)), ParseNumber(Digits(5)), quantity, price, amount, Text(9));
+                result.Add(new ProductRawLine(currentProductNo, currentIsMa, name, quantity ?? 0, price ?? 0, [detail]));
             }
         }
         return result;
@@ -316,7 +319,7 @@ public static class PdfTableExtractor
         var orderNoLabel = page1.FirstOrDefault(w => w.Text.Contains("订单编号"));
         if (orderNoLabel != null)
         {
-            var inline = Regex.Match(orderNoLabel.Text, @"订单编号\s*[:：]\s*(\S+)");
+            var inline = Regex.Match(orderNoLabel.Text, @"订单编号\s*[:：]?\s*([A-Za-z0-9][A-Za-z0-9_/-]*)");
             if (inline.Success) externalOrderNo = inline.Groups[1].Value;
             else if (RightOf(orderNoLabel) is PdfWord onv) externalOrderNo = onv.Text.Trim();
         }

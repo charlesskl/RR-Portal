@@ -44,6 +44,16 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
     private List<PdfWord> ReadOrderWords(string token)
         => documents.Read(token);
 
+    private static (PdfTableExtractor.ImportHead Head, List<PdfImportParse.ProductRawLine> Rows) ParseDocument(List<PdfWord> words)
+    {
+        var rows = PdfTableExtractor.ExtractProductRows(words);
+        return rows.Count == 0 ? OcrOrderParser.Extract(words) : (PdfTableExtractor.ExtractHead(words), rows);
+    }
+
+    private static List<PdfImportParse.DraftLine> DraftLines(IEnumerable<PdfImportParse.ProductRawLine> rows)
+        => PdfImportParse.BuildDraftLines(rows.Select(row =>
+            new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice, row.ContractLines)));
+
     // GET /api/orders — 列表（聚合 整单总数），id 降序
     [HttpGet]
     public async Task<IActionResult> List()
@@ -502,16 +512,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         if (words.Count == 0) return BadRequest(new { error = "未识别到订单文字，请上传更清晰的图片或 PDF" });
         // 抬头仅用于提示来源；合同归属和生产厂区始终以当前选中的厂区为准。
         var sourceFactory = DetectImportSource(words);
-        var productRows = PdfTableExtractor.ExtractProductRows(words);
-        var rows = PdfTableExtractor.ExtractRows(words);
-        var pdfHead = PdfTableExtractor.ExtractHead(words);
-        if (productRows.Count == 0 || rows.Count == 0)
-        {
-            var ocr = OcrOrderParser.Extract(words);
-            productRows = ocr.Rows;
-            rows = productRows.Select(row => new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice, row.ContractLines)).ToList();
-            pdfHead = ocr.Head;
-        }
+        var (pdfHead, productRows) = ParseDocument(words);
         if (productRows.Count == 0)
             return BadRequest(new { error = "未能识别订单表格，请上传更清晰的原件或图片" });
         if (productRows.Select(row => row.ProductNo).Distinct().Skip(1).Any())
@@ -521,8 +522,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
             {
                 var groupProduct = await db.Products.Include(p => p.Parts)
                     .FirstOrDefaultAsync(p => p.ProductNo == group.Key && p.Status != "archived");
-                var groupDraftLines = PdfImportParse.BuildDraftLines(group.Select(row =>
-                    new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice, row.ContractLines)));
+                var groupDraftLines = DraftLines(group);
                 var parts = groupProduct?.Parts.Select(part => part.PartName).Distinct().ToList() ?? [];
                 var groupMatched = PdfImportParse.MatchItems(groupDraftLines, parts);
                 drafts.Add(new ImportProductDraft(group.Key, group.Any(row => row.IsMa), groupProduct is not null,
@@ -537,11 +537,8 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                     first.ProductNo, drafts.Any(draft => draft.IsMa)),
                 first.ProductFound, null, [], token, [], drafts, sourceFactory, db.CurrentFactoryId));
         }
-        var pnCell = PdfTableExtractor.ExtractProductNoCell(words);
-        var pm = productRows.Count > 0
-            ? new PdfImportParse.ProductNoMa(productRows[0].ProductNo, productRows[0].IsMa)
-            : PdfImportParse.ParseProductNoAndMa(pnCell);
-        var draftLines = PdfImportParse.BuildDraftLines(rows);
+        var pm = productRows[0];
+        var draftLines = DraftLines(productRows);
 
         // 3) 抬头 DTO（DateTime → yyyy-MM-dd 字符串）。款号/MA 来自款号格解析。
         var head = new ImportDraftHead(
@@ -866,7 +863,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         List<PdfWord> words;
         try { words = ReadOrderWords(token); }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
-        var draftLines = PdfImportParse.BuildDraftLines(PdfTableExtractor.ExtractRows(words));
+        var draftLines = DraftLines(ParseDocument(words).Rows);
         var matched = PdfImportParse.MatchItems(draftLines,
             product.Parts.Select(p => p.PartName).Distinct());
 
@@ -875,6 +872,8 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
             .Where(m => m.MatchedItemName != null)
             .Select(m => new ImportConfirmLine(m.MatchedItemName!, m.TotalQty, m.UnitPrice, ContractLines: m.ContractLines))
             .ToList();
+
+        if (confirmLines.Count == 0) return BadRequest(new { error = "原单未识别到与所选产品匹配的部位，订单仍待补产品" });
 
         order.ProductId = product.Id;
         order.PendingProduct = false;

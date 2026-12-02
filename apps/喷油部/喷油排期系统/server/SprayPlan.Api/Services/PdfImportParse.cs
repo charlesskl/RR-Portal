@@ -38,12 +38,10 @@ public static class PdfImportParse
     public static ProductNoMa ParseProductNoAndMa(string cell)
     {
         var s = cell?.Trim() ?? "";
-        // MA 标记不区分大小写
-        bool isMa = s.Contains("MA", StringComparison.OrdinalIgnoreCase);
-        // 提取第一段连续数字作为款号
-        var withoutMa = Regex.Replace(s, @"(?i)MA(?=\s|$)", "");
-        var m = Regex.Match(withoutMa, @"[A-Za-z]*\d+[A-Za-z0-9_-]*");
-        return new ProductNoMa(m.Success ? m.Value : "", isMa);
+        // MA 可紧跟数字款号，字母前缀中的 MA 则属于款号本身。
+        const string marker = @"(?i)(?<![A-Za-z])MA(?![A-Za-z0-9])";
+        var m = Regex.Match(Regex.Replace(s, marker, " "), @"(?:[A-Za-z]+[-_]?)?\d+[A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*");
+        return new ProductNoMa(m.Value, Regex.IsMatch(s, marker));
     }
 
     // ─────────────────────────────────────────────────────────────────────────

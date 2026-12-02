@@ -44,7 +44,51 @@ public class ContractLineTests
         Assert.Equal(new[] { a, b }, ContractLineSnapshot.Read(ContractLineSnapshot.Write(matched.ContractLines)));
     }
 
+    [Fact]
+    public void PurchaseLayout_UsesMaterialTypeAndIgnoresMouldAndTargetColumns()
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "words_xingxin_purchase_price_change.json");
+        var words = JsonSerializer.Deserialize<List<PdfWord>>(File.ReadAllText(fixture))!;
+        var quantity = words.Single(w => w.Text == "3700");
+        words.Add(quantity with { Text = "999", Left = 581, Right = 596 });
+        var row = PdfTableExtractor.ExtractProductRows(words)[0];
+        var detail = Assert.Single(row.ContractLines!);
+        Assert.Equal("搪胶PVC 60度", detail.MaterialSpec);
+        Assert.Null(detail.UnitWeightG);
+        Assert.Equal(3700, detail.Quantity);
+        Assert.Equal(2.5, detail.UnitPrice);
+        Assert.Equal(9250m, detail.Amount);
+    }
+
+    [Fact]
+    public void CurrencyPrefixedPriceOnBlankQuantityRow_RemainsSeparate()
+    {
+        var words = Words();
+        var row = words.Single(w => w.Text == "JC斯库普斯R5");
+        var i = words.FindIndex(w => w.Left > 390 && w.Left < 430 && Math.Abs(w.Top - row.Top) < 3);
+        Assert.True(i >= 0);
+        words[i] = words[i] with { Text = "HK$0.12" };
+        var rows = PdfTableExtractor.ExtractProductRows(words);
+        Assert.Equal(24, rows.Count);
+        var detail = Assert.Single(rows.Single(r => r.ItemRaw == row.Text).ContractLines!);
+        Assert.Null(detail.Quantity);
+        Assert.Equal(.12, detail.UnitPrice);
+    }
+
     [Theory]
+    [InlineData("订单编号2026092101", "2026092101")]
+    [InlineData("订单编号：FDTA-A26036", "FDTA-A26036")]
+    public void OrderNumberInLabel_RemainsIntact(string label, string expected)
+    {
+        var words = Words();
+        var i = words.FindIndex(w => w.Text.Contains("订单编号"));
+        words[i] = words[i] with { Text = label };
+        Assert.Equal(expected, PdfTableExtractor.ExtractHead(words).ExternalOrderNo);
+    }
+
+    [Theory]
+    [InlineData("MA120", "MA120", false)]
+    [InlineData("JC-120", "JC-120", false)]
     [InlineData("JC120", "JC120", false)]
     [InlineData("JC120 MA", "JC120", true)]
     [InlineData("15787MA", "15787", true)]

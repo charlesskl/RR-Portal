@@ -40,6 +40,17 @@ describe.each(['注塑', '喷油', '装配'])('东莞%s采购签署识别', (kin
     expect(result.payloads).toHaveLength(1)
     expect(result.payloads[0]).toMatchObject({ pmc: '刘艳', factory: 'factory-1', item_no: '157151', quantity: 10000, amount: 1000 })
   })
+  it('合同备注提到客户采购时仍保留签署人的姓名', async () => {
+    const result = await parse(purchaseRows(kind, [
+      ['甲方： 采购：刘艳 业务： 乙方：'],
+      ['备注：由客户采购：包装材料另行提供'],
+    ]))
+    expect(result.payloads[0].pmc).toBe('刘艳')
+  })
+  it('空采购栏之后是联系人时也保持为空', async () => {
+    const result = await parse(purchaseRows(kind, [['甲方：', '采购：', '', '联系人：厂方联系人', '乙方：']]))
+    expect(result.payloads[0].pmc).toBe('')
+  })
   it('保留旧采购签核标签', async () => {
     const result = await parse(purchaseRows(kind, [['供应商确认：供方签字 采购签核：刘艳 主管：主管签字 经理：经理签字']]))
     expect(result.payloads[0].pmc).toBe('刘艳')

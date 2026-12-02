@@ -351,12 +351,18 @@ function labeledValue(cells: any[], label: string, stopLabels: string[]) {
 // 新合同把甲方、采购、业务和乙方放在同一签署行，也可能拆成多个单元格。
 // 只读取采购签署栏，遇到下一角色即停止；空签署栏保持为空，不误取联系人。
 function purchaseSigner(aoa: any[][]): string | undefined {
-  const stops = ['甲方', '乙方', '主管', '生产经理', '经理', '业务', '供应商确认', '时间', '日期', '采购签核', '采购']
-    .map((label) => label.split('').join('\\s*')).join('|')
+  const spaced = (label: string) => label.split('').join('\\s*')
+  const roles = ['甲方', '乙方', '主管', '生产经理', '经理', '业务', '供应商确认', '采购签核', '采购'].map(spaced).join('|')
+  const stops = [roles, ...['时间', '日期', '联络人', '联系人', '操作员', '下单人', '备注'].map(spaced)].join('|')
+  const signatureStart = new RegExp(`(?:^|\\t)\\s*(?:${roles})\\s*[:：]`)
   const pattern = new RegExp(`采\\s*购(?:\\s*签\\s*核)?\\s*[:：]\\s*([\\s\\S]*?)(?=\\s*(?:${stops})\\s*[:：]|$)`, 'g')
   let signer: string | undefined
   for (const row of aoa) {
-    for (const match of row.map(cleanText).join(' ').matchAll(pattern)) {
+    const text = row.map(cleanText).join('\t')
+    const start = text.search(signatureStart)
+    if (start < 0) continue
+    const signature = text.slice(start).split(/备\s*注\s*[:：]/, 1)[0]
+    for (const match of signature.matchAll(pattern)) {
       signer = match[1].replace(/^[_＿—－\s]+|[_＿—－\s]+$/g, '').trim()
     }
   }

@@ -75,7 +75,46 @@
     delete copy.newPassword;
     return copy;
   }
+  var hiddenDraftNotices = Object.create(null);
+  var savedNoticeOpenFor = null;
+  var savedNoticeClosable = false;
+  function savedNoticeKey(owner) { return PREFIX + 'records_parked_notice_' + encodeURIComponent(owner); }
+  function hiddenSavedDrafts(owner) {
+    var key = savedNoticeKey(owner);
+    if (hiddenDraftNotices[key]) return hiddenDraftNotices[key];
+    try { var list = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(list) ? list : []; }
+    catch (_) { return []; }
+  }
+  function closeSavedNotice(owner) {
+    if (!savedNoticeClosable) return;
+    if (!window.__QC_AUTH || window.__QC_AUTH.user.username !== owner || window.__QC_AUTH.company !== COMPANY) return;
+    var keys = savedConflictDrafts().map(function (draft) { return draft.backupKey; });
+    if (!keys.length) return;
+    try { localStorage.setItem(savedNoticeKey(owner),JSON.stringify(keys)); delete hiddenDraftNotices[savedNoticeKey(owner)]; }
+    catch (_) { hiddenDraftNotices[savedNoticeKey(owner)] = keys; }
+    savedNoticeOpenFor = null;
+    notice('',false);
+  }
+  function savedNoticeToggle(drafts, collapsed) {
+    var button = document.getElementById('qcSavedDraftsToggle');
+    if (!button && collapsed && document.body && document.createElement) {
+      button = document.createElement('button'); button.type = 'button'; button.id = 'qcSavedDraftsToggle';
+      button.className = 'btn-secondary'; button.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:99990;padding:6px 10px;font-size:12px;';
+      document.body.appendChild(button);
+    }
+    if (!button) return;
+    button.style.display = collapsed ? '' : 'none';
+    if (!collapsed) return;
+    var owner = drafts[0].owner;
+    button.textContent = '草稿备份（' + drafts.length + '）';
+    button.setAttribute('aria-label','展开已保留冲突草稿，可再次下载备份');
+    button.onclick = function () {
+      if (!savedNoticeClosable || !window.__QC_AUTH || window.__QC_AUTH.company !== COMPANY || window.__QC_AUTH.user.username !== owner) return;
+      savedNoticeOpenFor = savedNoticeKey(owner); notice('',false);
+    };
+  }
   function notice(message, error) {
+    savedNoticeClosable = false;
     if (blockedRecovery && recoveryIsCurrent() && message && message.indexOf('草稿') === -1) { message = recoveryMessage(); error = true; }
     window.__QC_SYNC_NOTICE = message;
     /* 例行成功不弹 toast：应用自身已有「记录已添加 ✓」等提示，
@@ -95,7 +134,12 @@
       /* 例行「服务器已保存修改」不占用底部横幅：全宽横幅会盖住右下角的操作提示（toast）。
          横幅只留给错误/草稿等需要用户处理的状态。 */
       var savedDrafts = savedConflictDrafts();
-      banner.style.display = (message && error) || savedDrafts.length ? '' : 'none';
+      savedNoticeClosable = !error && !!savedDrafts.length;
+      var owner = savedDrafts.length ? savedDrafts[0].owner : null;
+      var hiddenKeys = owner ? hiddenSavedDrafts(owner) : [];
+      var collapsed = !error && !!savedDrafts.length && savedNoticeOpenFor !== savedNoticeKey(owner) && savedDrafts.every(function (draft) { return hiddenKeys.indexOf(draft.backupKey) !== -1; });
+      banner.style.display = (message && error) || savedDrafts.length && !collapsed ? '' : 'none';
+      savedNoticeToggle(savedDrafts,collapsed);
       var hasRecordFailure = Object.keys(failedWrites).some(function (url) { return url.indexOf('/api/records') !== -1; });
       if (error && blockedRecovery && document.createElement) {
         ['继续录入', '放弃待恢复草稿', '下载草稿 Excel'].forEach(function (label, index) {
@@ -118,11 +162,17 @@
           download.onclick = function () { downloadSavedDraft(draft); };
           banner.appendChild(download);
         });
+        if (!error) {
+          var close = document.createElement('button'); close.type = 'button'; close.textContent = '关闭提示';
+          close.className = 'btn-secondary'; close.style.marginLeft = '12px';
+          close.setAttribute('title','只收起提醒，草稿备份继续保留');
+          close.onclick = function () { closeSavedNotice(owner); }; banner.appendChild(close);
+        }
       }
     }
   }
   function clearAuth(message) {
-    memoryCache = Object.create(null); cacheOwner = null;
+    memoryCache = Object.create(null); cacheOwner = null; savedNoticeOpenFor = null;
     window.__QC_AUTH = null;
     window.__QC_BACKEND_OK = false;
     notice('', false);

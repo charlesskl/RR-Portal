@@ -1005,3 +1005,53 @@ test('a saved download rechecks the stored archive owner and company at click ti
     assert.equal([...b.elements.values()].filter(el => el.download).length, before);
   }
 });
+
+
+test('closing parked-draft reminder persists only acknowledgement and keeps backups downloadable after reload',async()=>{
+ const server=[versioned(1,'server','2026-11-03T02:00:00Z')];
+ const {b,original}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server});
+ assert.equal(b.ctx.__QC_CONTINUE_AFTER_CONFLICT(),true);
+ const backup=[...b.store.keys()].find(k=>k.includes('_conflict_')),before=JSON.stringify(b.run('state.records')),posts=b.calls.filter(c=>c.method==='POST').length;
+ const banner=b.elements.get('qcSyncNotice')||[...b.elements.values()].find(e=>e.id==='qcSyncNotice');
+ const close=banner.children.filter(e=>e.textContent==='关闭提示').at(-1);assert.ok(close);close.onclick();
+ assert.equal(banner.style.display,'none');assert.equal(b.store.get(backup),original);assert.equal(JSON.stringify(b.run('state.records')),before);assert.equal(b.calls.filter(c=>c.method==='POST').length,posts);
+ const compact=[...b.elements.values()].find(e=>e.id==='qcSavedDraftsToggle');assert.equal(compact.style.display,'');
+ compact.onclick();assert.notEqual(banner.style.display,'none');assert.equal(compact.style.display,'none');
+ const downloads=[...b.elements.values()].filter(e=>e.download).length;banner.children.filter(e=>e.textContent==='下载已保留草稿').at(-1).onclick();assert.equal([...b.elements.values()].filter(e=>e.download).length,downloads+1);
+ banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
+ const next=browser({cached:[...b.store]});next.setBootstrap({...bootstrap(),records:server});next.ctx.__QC_BOOTSTRAP();next.ctx.initData();
+ const restored=[...next.elements.values()].find(e=>e.id==='qcSyncNotice');assert.equal(restored.style.display,'none');assert.equal(next.store.get(backup),original);
+ assert.equal([...next.elements.values()].find(e=>e.id==='qcSavedDraftsToggle').style.display,'');
+});
+test('closing an old reminder never hides a new conflict or a failed current sync',async()=>{
+ const server=[versioned(1,'server','2026-11-03T02:00:00Z')];
+ const {b}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server});b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+ const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice'),close=banner.children.filter(e=>e.textContent==='关闭提示').at(-1);close.onclick();
+ b.store.set(prefix+'records',JSON.stringify({records:[...server,versioned(501,'new')],nextId:502}));assert.equal(await b.ctx.__QC_SYNC_NOW(),false);
+ assert.notEqual(banner.style.display,'none');const message=banner.textContent;close.onclick();assert.notEqual(banner.style.display,'none');assert.equal(banner.textContent,message);
+ const oldCompact=[...b.elements.values()].find(e=>e.id==='qcSavedDraftsToggle');oldCompact.onclick();assert.equal(banner.textContent,message);assert.notEqual(banner.style.display,'none');
+ b.setBootstrap({...bootstrap(),records:[versioned(1,'remote-new','2026-11-03T04:00:00Z')]});b.ctx.__QC_BOOTSTRAP();
+ assert.equal(b.ctx.__QC_DRAFT_RECOVERY_BLOCKED,false);
+ const oldDraft=JSON.parse([...b.store].find(([k])=>k.includes('_conflict_'))[1]);oldDraft.token='another-conflict';
+ b.store.set(prefix+'pending_records_qc-admin',JSON.stringify(oldDraft));b.ctx.__QC_BOOTSTRAP();
+ assert.equal(b.ctx.__QC_DRAFT_RECOVERY_BLOCKED,true);assert.notEqual(banner.style.display,'none');close.onclick();assert.notEqual(banner.style.display,'none');
+});
+test('acknowledging one archived draft does not dismiss new archives or another owner reminder',async()=>{
+ const {b,original}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server:[]});b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+ const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice');banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
+ const base=prefix+'pending_records_qc-admin_conflict_',newKey=base+'new-archive';b.store.set(newKey,original);b.store.set(prefix+'records_parked_qc-admin/new-archive',newKey);
+ b.ctx.__QC_BOOTSTRAP();assert.notEqual(banner.style.display,'none');
+ assert.equal(b.store.get(newKey),original);
+ const alice=prefix+'pending_records_alice_conflict_alice-archive',aliceRaw=JSON.stringify({...JSON.parse(original),owner:'alice'});
+ b.store.set(alice,aliceRaw);b.store.set(prefix+'records_parked_alice/alice-archive',alice);
+ const oldClose=banner.children.filter(e=>e.textContent==='关闭提示').at(-1);
+ b.setBootstrap(bootstrap({...admin,username:'alice'}));b.ctx.__QC_BOOTSTRAP();assert.notEqual(banner.style.display,'none');oldClose.onclick();
+ assert.equal(b.store.has(prefix+'records_parked_notice_alice'),false);assert.equal(b.store.get(alice),aliceRaw);
+});
+test('full storage closes the reminder for this page without deleting archive or changing global Storage',async()=>{
+ const {b,original}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server:[]});b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+ const restore=failDraftStorage(b,true),writer=b.ctx.localStorage.setItem,backup=[...b.store.keys()].find(k=>k.includes('_conflict_'));
+ const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice');banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
+ assert.equal(banner.style.display,'none');assert.equal(b.store.get(backup),original);assert.equal(b.ctx.localStorage.setItem,writer);
+ b.ctx.__QC_BOOTSTRAP();assert.equal(banner.style.display,'none');restore();
+});

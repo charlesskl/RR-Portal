@@ -28,6 +28,16 @@ export function remainingOutboundQuantity(rows: readonly LinkableShipmentRow[], 
   return Math.max(0, Number(source.allocatable_qty || 0) - used)
 }
 
+/** Detach exactly one allocation without deleting its physical shipment row. */
+export function unlinkShipmentOutbound<T extends LinkableShipmentRow & { invoice_price?: number }>(rows: readonly T[], rowKey: number): T[] {
+  const row = rows.find(item => item._rowKey === rowKey)
+  if (!row?.outbound_id) throw new Error('该批次关联已变化，请重新打开明细')
+  return rows.map(item => item !== row ? item : {
+    ...item, outbound_id: undefined, po_no: '', po_date: '', price: 0, invoice_price: undefined,
+    purchase_charge_ratio: undefined, purchase_basis_id: undefined, purchase_charge_limit: undefined,
+  })
+}
+
 // Explicitly confirmed mapping; never append rows or change inventory/master data.
 export function linkShipmentOutbound<T extends LinkableShipmentRow>(rows: readonly T[], rowKey: number,
   source: ShipmentOutboundSource, material: Material, materials: ReadonlyMap<number, Material>): T[] {

@@ -118,3 +118,28 @@ export function replaceShipmentOutboundBatches<T extends BatchRow>(
   const draft = rows.map(item => item._rowKey === rowKey ? { ...item, outbound_id: undefined } : item)
   return linkShipmentOutboundBatches(draft, rowKey, allocations, material, materials, groupId, { preserveWeight: true })
 }
+
+/** A detached allocation still belongs to the same physical packing schedule. */
+export function detachedShipmentPackingTotals<T extends BatchRow>(rows: readonly T[], materials: ReadonlyMap<number, Material>) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const marker = row.material_snapshot?.shipment_outbound_link_group
+    if (!marker) continue
+    const key = JSON.stringify([shipmentScope(row, materials), marker, row.material_snapshot?.id,
+      row.carton_group || '', row.qty_per_carton || ''])
+    groups.set(key, [...(groups.get(key) || []), row])
+  }
+  const result = new Map<number | undefined, { qty: number; kg: number }>()
+  for (const group of groups.values()) {
+    if (group.length < 2 || group.every(row => row.outbound_id)) continue
+    const sum = (field: 'qty' | 'kg') => {
+      const ticks = group.map(row => decimalTicks(Number(row[field]) || 0))
+      return ticks.every((value): value is number => value != null)
+        ? Number(ticks.reduce((total, value) => total + BigInt(value), 0n)) / 10000
+        : group.reduce((total, row) => total + (Number(row[field]) || 0), 0)
+    }
+    const totals = { qty: sum('qty'), kg: sum('kg') }
+    for (const row of group) result.set(row._rowKey, totals)
+  }
+  return result
+}

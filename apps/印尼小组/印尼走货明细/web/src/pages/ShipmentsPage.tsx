@@ -28,8 +28,8 @@ import { shipmentDateOnly, shipmentPurchaseDates } from '../utils/shipmentDates'
 import { formatShipmentPallet, shipmentOptionalNumber } from '../utils/shipmentDisplay'
 import { applyMergedShipmentEdits, mergedFieldEditable, mergedSnapshotEditable, sharedPackingReadOnlyHint, supplementSourceReadOnlyHint, type MergedEditorRow } from '../utils/shipmentMergedEditor'
 import { shipmentSheetFields, type SheetEdit } from '../utils/shipmentSheet'
-import { remainingOutboundQuantity } from '../utils/shipmentOutboundLink'
-import { linkShipmentOutboundBatches, replaceShipmentOutboundBatches } from '../utils/shipmentOutboundBatchLink'
+import { remainingOutboundQuantity, unlinkShipmentOutbound } from '../utils/shipmentOutboundLink'
+import { detachedShipmentPackingTotals, linkShipmentOutboundBatches, replaceShipmentOutboundBatches } from '../utils/shipmentOutboundBatchLink'
 import { outboundCandidates, planOutboundPull } from '../utils/shipmentOutboundRemaining'
 import { orderOutboundByShipmentImport } from '../utils/shipmentOutboundOrder'
 import type { ShipmentImportItem } from '../utils/shipmentImport'
@@ -636,6 +636,31 @@ export default function ShipmentsPage() {
     linkRequest.current++
     setLinkRowKey(null); setLinkRows([]); setLinkSelected([]); setLinkQuantities({}); setLinkConfirmed(false); setLinkBusy(false)
   }
+  function cancelOutboundLink(rowKey: number) {
+    if (saving || sheetEditing || editorLoadState.current !== 'ready') return
+    try {
+      const next = unlinkShipmentOutbound(items, rowKey)
+      setItems(next); setEditorDirty(true)
+      message.success('已解除本笔 OUT/PO 关联，明细和装箱资料保留；请保存走货单后释放占用')
+    } catch (error) { message.error(error instanceof Error ? error.message : '取消关联失败') }
+  }
+  function requestCancelOutboundLink(row: ShipmentItem) {
+    if (saving || sheetEditing || editorLoadState.current !== 'ready' || !row.outbound_id) return
+    const revision = { ...sheetRevision.current }
+    // Keep confirmation outside the virtual cell, which can unmount on refresh.
+    Modal.confirm({
+      title: `解除 OUT-${row.outbound_id} / ${row.po_no || '未填 PO'} 关联？`,
+      content: '保留本笔数量、重量和装箱资料；清除 OUT/PO、采购单价及计费基准。采购金额归零，保存走货单后释放占用。',
+      okText: '解除关联', cancelText: '继续保留', okButtonProps: { danger: true },
+      onOk: () => {
+        const current = sheetRevision.current
+        if (current.session !== revision.session || current.rawItems !== revision.rawItems || current.matMap !== revision.matMap) {
+          message.error('明细已变化，请重新核对后取消关联'); return
+        }
+        cancelOutboundLink(row._rowKey!)
+      },
+    })
+  }
   async function openOutboundLink(row: ShipmentItem) {
     const request = ++linkRequest.current
     setLinkRowKey(row._rowKey!); setLinkRows([]); setLinkSelected([]); setLinkQuantities({}); setLinkConfirmed(false); setLinkBusy(true)
@@ -1073,9 +1098,10 @@ export default function ShipmentsPage() {
       } catch {}
     }
     const physicalBySource = new Map(consolidatedItems.flatMap(group => group.sources.map(source => [source._rowKey, group] as const)))
+    const detachedPacking = detachedShipmentPackingTotals(items, matMap)
     items.forEach((it, i) => {
       const tag = `行${i + 1}（物料#${it.material_id ?? '-'} ${it.formula_name ?? ''}）：`
-      const physical = it.material_snapshot?.shipment_outbound_link_group ? physicalBySource.get(it._rowKey) || it : it
+      const physical = detachedPacking.get(it._rowKey) || (it.material_snapshot?.shipment_outbound_link_group ? physicalBySource.get(it._rowKey) || it : it)
       if (!it.outbound_id) warn.push(tag + '未关联具体出库记录，不参与出库余额校验')
       if (!(Number(physical.kg) > 0)) hard.push(tag + '申报数量必须 > 0（按申报单位）')
       if (!(Number(it.qty) > 0)) hard.push(tag + '送货数量必须 > 0')
@@ -1673,6 +1699,8 @@ export default function ShipmentsPage() {
                     <Button type="link" size="small" disabled={saving || sheetEditing || editorLoad !== 'ready'}
                       title={`仅更换本笔分配：${source.qty ?? 0}；其他批次保持不变`}
                       onClick={() => openOutboundLink(source)}>更换批次</Button>
+                    <Button type="link" size="small" danger disabled={saving || sheetEditing || editorLoad !== 'ready'}
+                      onClick={() => requestCancelOutboundLink(source)}>取消关联</Button>
                   </div>)}</Space>
                   : <Space direction="vertical" size={0}><Tag bordered={false}>未关联</Tag><Button type="link" size="small" onClick={() => openOutboundLink(r)}>关联出库</Button></Space>,
               },

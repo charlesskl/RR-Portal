@@ -2,13 +2,14 @@ import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { expect, it, vi } from 'vitest'
-import { linkShipmentOutboundBatches, replaceShipmentOutboundBatches } from './shipmentOutboundBatchLink'
+import { detachedShipmentPackingTotals, linkShipmentOutboundBatches, replaceShipmentOutboundBatches } from './shipmentOutboundBatchLink'
 import { consolidateShipmentItems } from './shipmentConsolidation'
 import { parseShipmentPacking } from './shipmentWeight'
 import { cartonLayout } from './shipmentOrder'
 import { shipmentCbmPerCarton, shipmentCbmTotal, shipmentGrossPerPc, shipmentNetTotalKg, shipmentWeightQuantity } from './shipmentWeight'
 import { shipmentPurchaseAmount, shipmentPurchaseLineAmount, shipmentPurchaseTotal } from './shipmentPurchase'
 import type { Material } from '../api/client'
+import { unlinkShipmentOutbound } from './shipmentOutboundLink'
 
 const text = readFileSync(new URL('../pages/ShipmentsPage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('page.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -138,11 +139,18 @@ it('validates the original physical packing total after splitting source allocat
   const context = createContext({ items, matMap, consolidatedItems: consolidateShipmentItems(items, matMap),
     form: { getFieldsValue: () => ({ container_no: 'TEST', ship_date: '2026-11-02', load_date: '2026-11-02', rate: 1 }) },
     partitionOf: () => 'RRI', parseShipmentPacking, decimals: () => 4, shipmentGrossPerPc: () => 0, effectiveWeighingQty: () => 0,
+    detachedShipmentPackingTotals,
   })
   runInContext(ts.transpileModule(validateHandler, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context)
   const result = await runInContext('computeValidation()', context)
   expect(result.hard).toEqual([])
   expect(result.warn.some((message: string) => message.includes('分段合计'))).toBe(false)
+  const detached = unlinkShipmentOutbound(items, 1)
+  context.items = detached
+  context.consolidatedItems = consolidateShipmentItems(detached, matMap)
+  const afterDetach = await runInContext('computeValidation()', context)
+  expect(afterDetach.warn.some((message: string) => message.includes('分段合计'))).toBe(false)
+  expect(afterDetach.hard.some((message: string) => message.includes('申报数量必须'))).toBe(false)
 })
 
 it('counts CBM once per physical carton even when packing rows or legacy metadata differ', () => {

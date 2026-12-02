@@ -168,6 +168,7 @@ public class AppDbContext : DbContext
         oq.Property(x => x.SourcePartId).HasColumnName("sourcePartId");
         oq.Property(x => x.Qty).HasColumnName("qty");
         oq.Property(x => x.PartOrder).HasColumnName("partOrder");
+        oq.Property(x => x.ContractDetails).HasColumnName("contractDetails").HasDefaultValue("[]");
         oq.HasOne(x => x.Order).WithMany(x => x.PartQtys).HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
 
         // ===== 排期 production_plans（系统心脏）=====

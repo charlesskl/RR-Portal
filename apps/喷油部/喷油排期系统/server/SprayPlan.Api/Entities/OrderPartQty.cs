@@ -9,6 +9,7 @@ public class OrderPartQty
     public int? SourcePartId { get; set; }       // 溯源产品库部位
     public int Qty { get; set; }
     public int PartOrder { get; set; }
+    public string ContractDetails { get; set; } = "[]";
 
     public Order? Order { get; set; }
 }

@@ -5,11 +5,12 @@
 import { useRef, useState, type DragEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import ContractDetailsTable, { type ContractLine } from "@/components/orders/ContractDetailsTable";
 import { apiFetch } from "@/lib/apiFetch";
 import { invalidateClientCache } from "@/lib/clientCache";
 
 type DraftHead = { externalOrderNo: string; orderDate: string; deliveryDate: string | null; productNo: string; isMa: boolean };
-type DraftLine = { pdfItemName: string; totalQty: number; mergedRows: number; matchedItemName: string | null; unitPrice: number; existingUnitCost: number | null };
+type DraftLine = { pdfItemName: string; totalQty: number; mergedRows: number; matchedItemName: string | null; unitPrice: number; existingUnitCost: number | null; contractLines?: ContractLine[] };
 type DraftProduct = { productNo: string; isMa: boolean; productFound: boolean; lines: DraftLine[]; availableItems: string[] };
 type Draft = {
   head: DraftHead; productFound: boolean; productId: number | null;
@@ -119,9 +120,9 @@ export default function ImportClient({ factoryId = "XINGXIN" }: { factoryId?: st
     if (!draft || !head) return;
     setBusy(true); setErr("");
     const lines = asPending ? [] : draft.lines
-      .map((ln, i) => ({ name: resolved(i, ln), totalQty: ln.totalQty, unitPrice: ln.unitPrice, createPart: picks[i] === NEW_PART }))
+      .map((ln, i) => ({ name: resolved(i, ln), totalQty: ln.totalQty, unitPrice: ln.unitPrice, contractLines: ln.contractLines, createPart: picks[i] === NEW_PART }))
       .filter((x) => x.name)   // 跳过未匹配/已标跳过的红行
-      .map((x) => ({ matchedItemName: x.name as string, totalQty: x.totalQty, unitPrice: x.unitPrice, createPart: x.createPart }));
+      .map((x) => ({ matchedItemName: x.name as string, totalQty: x.totalQty, unitPrice: x.unitPrice, contractLines: x.contractLines, createPart: x.createPart }));
     if (lines.some(l => !validQty(l.totalQty))) { setErr("本次承接数量必须为 0 至 2147483647 的整数"); setBusy(false); return; }
     const body = { head, pdfToken: draft.pdfToken, asPendingProduct: asPending, savePricing, lines,
       sourceFactoryId: sourceFactoryId || null, targetFactoryId: draft.targetFactoryId ?? factoryId };
@@ -146,7 +147,7 @@ export default function ImportClient({ factoryId = "XINGXIN" }: { factoryId?: st
       productNo: product.productNo, isMa: product.isMa,
       lines: product.lines.map((line, lineIndex) => ({
         matchedItemName: resolvedMulti(product, productIndex, line, lineIndex),
-        totalQty: line.totalQty, unitPrice: line.unitPrice,
+        totalQty: line.totalQty, unitPrice: line.unitPrice, contractLines: line.contractLines,
         createPart: multiPicks[`${productIndex}-${lineIndex}`] === NEW_PART,
       })).filter(line => line.matchedItemName && line.matchedItemName !== SKIP),
     }));
@@ -206,6 +207,7 @@ export default function ImportClient({ factoryId = "XINGXIN" }: { factoryId?: st
         : !(multiNames[`${pi}-${li}`] ?? line.matchedItemName ?? "").trim()));
     return <Card title="📥 多款号订单导入 · 核对" sub={`同一合同号 ${head.externalOrderNo} · ${draft.products.length} 个款号`}>
       {importContext}
+      {draft && <ContractDetailsTable lines={(draft.products?.flatMap(p => p.lines) ?? draft.lines).flatMap(l => l.contractLines ?? [])} />}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
         <Fld label="订单编号"><input className={inp} value={head.externalOrderNo} onChange={e => setHead({ ...head, externalOrderNo: e.target.value })} /></Fld>
         <Fld label="下单日期"><input className={inp} type="date" value={head.orderDate} onChange={e => setHead({ ...head, orderDate: e.target.value })} /></Fld>
@@ -232,6 +234,7 @@ export default function ImportClient({ factoryId = "XINGXIN" }: { factoryId?: st
   return (
     <Card title="📥 PDF 订单导入 · 核对" sub={`已解析：${fileName}`}>
       {importContext}
+      {draft && <ContractDetailsTable lines={(draft.products?.flatMap(p => p.lines) ?? draft.lines).flatMap(l => l.contractLines ?? [])} />}
       {/* 状态横幅 */}
       {draft.productFound ? (
         <div className="bg-mint-50 border-l-[3px] border-mint-400 text-[#065f46] rounded-btn px-4 py-3 text-sm mb-4">

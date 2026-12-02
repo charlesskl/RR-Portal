@@ -59,6 +59,33 @@ public class ImportApiTests : IAsyncLifetime
         Assert.Equal(21000, products[1].GetProperty("lines")[0].GetProperty("totalQty").GetInt32());
     }
 
+    [Fact]
+    public async Task Contract36ActualPdf_WhenProvided_UploadsAllFieldsThroughRealDocumentReader()
+    {
+        var path = Environment.GetEnvironmentVariable("SPRAYPLAN_CONTRACT_DETAILS_PDF");
+        if (string.IsNullOrEmpty(path)) return;
+        var login = await _client.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "admin123" });
+        login.EnsureSuccessStatusCode();
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(await File.ReadAllBytesAsync(path)), "file", "contract36.pdf");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/orders/import-pdf") { Content = form };
+        request.Headers.Add("Cookie", login.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        var response = await _client.SendAsync(request); response.EnsureSuccessStatusCode();
+        var draft = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("JC120", draft.GetProperty("head").GetProperty("productNo").GetString());
+        Assert.Equal("FDTA-A26036", draft.GetProperty("head").GetProperty("externalOrderNo").GetString());
+        var lines = draft.GetProperty("lines"); Assert.Equal(24, lines.GetArrayLength());
+        Assert.Equal(34800m, lines.EnumerateArray().Sum(l => l.GetProperty("contractLines")[0].GetProperty("amount").GetDecimal()));
+        var first = lines[0].GetProperty("contractLines")[0];
+        Assert.Equal("ABS 558I", first.GetProperty("materialSpec").GetString());
+        Assert.Equal("透明浅粉", first.GetProperty("color").GetString());
+        Assert.Equal(11, first.GetProperty("unitWeightG").GetDecimal());
+        Assert.Equal(110, first.GetProperty("totalWeightKg").GetDecimal());
+        Assert.Equal(1200, first.GetProperty("amount").GetDecimal());
+        Assert.Equal("UV打印", first.GetProperty("remark").GetString());
+        Assert.Equal(JsonValueKind.Null, lines[8].GetProperty("contractLines")[0].GetProperty("quantity").ValueKind);
+    }
+
     private ApiFactory _factory = null!;
     private HttpClient _client = null!;
 

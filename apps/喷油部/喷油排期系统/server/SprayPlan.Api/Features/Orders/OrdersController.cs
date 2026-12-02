@@ -44,6 +44,16 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
     private List<PdfWord> ReadOrderWords(string token)
         => documents.Read(token);
 
+    private static (PdfTableExtractor.ImportHead Head, List<PdfImportParse.ProductRawLine> Rows) ParseDocument(List<PdfWord> words)
+    {
+        var rows = PdfTableExtractor.ExtractProductRows(words);
+        return rows.Count == 0 ? OcrOrderParser.Extract(words) : (PdfTableExtractor.ExtractHead(words), rows);
+    }
+
+    private static List<PdfImportParse.DraftLine> DraftLines(IEnumerable<PdfImportParse.ProductRawLine> rows)
+        => PdfImportParse.BuildDraftLines(rows.Select(row =>
+            new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice, row.ContractLines)));
+
     // GET /api/orders — 列表（聚合 整单总数），id 降序
     [HttpGet]
     public async Task<IActionResult> List()
@@ -147,7 +157,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 o.Status, o.IsMA, o.IsUrgent, o.Remark, o.CreatedBy,
                 o.Product == null ? null : new OrderProductDto(o.Product.Id, o.Product.ProductNo,
                     o.Product.Parts.OrderBy(p => p.PartOrder).Select(p => new OrderProductPartDto(p.Id, p.PartName, p.Craft, p.PartGroupId, p.UnitCost, p.LaborPrice, p.PaintCost, p.QuotedPrice, p.DailyCapacity)).ToList()),
-                o.PartQtys.OrderBy(q => q.PartOrder).Select(q => new OrderPartQtyDto(q.Id, q.PartName, q.SourcePartId, q.Qty, q.PartOrder)).ToList(),
+                o.PartQtys.OrderBy(q => q.PartOrder).Select(q => new OrderPartQtyDto(q.Id, q.PartName, q.SourcePartId, q.Qty, q.PartOrder, q.ContractDetails)).ToList(),
                 // 部位需求可独立更正；历史计划、实绩与库存保留。
                 o.Status != "archived" && !o.PendingProduct, null, null, null))
             .FirstOrDefaultAsync();
@@ -502,16 +512,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         if (words.Count == 0) return BadRequest(new { error = "未识别到订单文字，请上传更清晰的图片或 PDF" });
         // 抬头仅用于提示来源；合同归属和生产厂区始终以当前选中的厂区为准。
         var sourceFactory = DetectImportSource(words);
-        var productRows = PdfTableExtractor.ExtractProductRows(words);
-        var rows = PdfTableExtractor.ExtractRows(words);
-        var pdfHead = PdfTableExtractor.ExtractHead(words);
-        if (productRows.Count == 0 || rows.Count == 0)
-        {
-            var ocr = OcrOrderParser.Extract(words);
-            productRows = ocr.Rows;
-            rows = productRows.Select(row => new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice)).ToList();
-            pdfHead = ocr.Head;
-        }
+        var (pdfHead, productRows) = ParseDocument(words);
         if (productRows.Count == 0)
             return BadRequest(new { error = "未能识别订单表格，请上传更清晰的原件或图片" });
         if (productRows.Select(row => row.ProductNo).Distinct().Skip(1).Any())
@@ -521,14 +522,13 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
             {
                 var groupProduct = await db.Products.Include(p => p.Parts)
                     .FirstOrDefaultAsync(p => p.ProductNo == group.Key && p.Status != "archived");
-                var groupDraftLines = PdfImportParse.BuildDraftLines(group.Select(row =>
-                    new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice)));
+                var groupDraftLines = DraftLines(group);
                 var parts = groupProduct?.Parts.Select(part => part.PartName).Distinct().ToList() ?? [];
                 var groupMatched = PdfImportParse.MatchItems(groupDraftLines, parts);
                 drafts.Add(new ImportProductDraft(group.Key, group.Any(row => row.IsMa), groupProduct is not null,
                     groupMatched.Select(line => new ImportDraftLine(line.PdfItemName, line.TotalQty, line.MergedRows,
                         groupProduct is null ? PdfImportParse.NormalizeItemName(line.PdfItemName) : line.MatchedItemName, line.UnitPrice,
-                        groupProduct?.Parts.FirstOrDefault(part => part.PartName.Trim() == line.MatchedItemName?.Trim())?.UnitCost)).ToList(),
+                        groupProduct?.Parts.FirstOrDefault(part => part.PartName.Trim() == line.MatchedItemName?.Trim())?.UnitCost, line.ContractLines)).ToList(),
                     parts));
             }
             var first = drafts[0];
@@ -537,11 +537,8 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                     first.ProductNo, drafts.Any(draft => draft.IsMa)),
                 first.ProductFound, null, [], token, [], drafts, sourceFactory, db.CurrentFactoryId));
         }
-        var pnCell = PdfTableExtractor.ExtractProductNoCell(words);
-        var pm = productRows.Count > 0
-            ? new PdfImportParse.ProductNoMa(productRows[0].ProductNo, productRows[0].IsMa)
-            : PdfImportParse.ParseProductNoAndMa(pnCell);
-        var draftLines = PdfImportParse.BuildDraftLines(rows);
+        var pm = productRows[0];
+        var draftLines = DraftLines(productRows);
 
         // 3) 抬头 DTO（DateTime → yyyy-MM-dd 字符串）。款号/MA 来自款号格解析。
         var head = new ImportDraftHead(
@@ -558,7 +555,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         {
             var newLines = draftLines.Select(line => new ImportDraftLine(
                 line.PdfItemName, line.TotalQty, line.MergedRows, line.NormalizedName,
-                line.UnitPrice, ExistingUnitCost: null)).ToList();
+                line.UnitPrice, ExistingUnitCost: null, ContractLines: line.ContractLines)).ToList();
             return Ok(new ImportDraft(head, ProductFound: false, ProductId: null, Lines: newLines, PdfToken: token, AvailableItems: new(),
                 SourceFactoryId: sourceFactory, TargetFactoryId: db.CurrentFactoryId));
         }
@@ -567,7 +564,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         var availableParts = product.Parts.Select(p => p.PartName).Distinct().ToList();
         var matched = PdfImportParse.MatchItems(draftLines, availableParts);
         var lines = matched.Select(m => new ImportDraftLine(m.PdfItemName, m.TotalQty, m.MergedRows, m.MatchedItemName,
-            m.UnitPrice, product.Parts.FirstOrDefault(part => part.PartName.Trim() == m.MatchedItemName?.Trim())?.UnitCost)).ToList();
+            m.UnitPrice, product.Parts.FirstOrDefault(part => part.PartName.Trim() == m.MatchedItemName?.Trim())?.UnitCost, m.ContractLines)).ToList();
         // 该货号下全部子件名，供前端红行下拉手工选。
         var availableItems = availableParts;
         return Ok(new ImportDraft(head, ProductFound: true, ProductId: product.Id, Lines: lines, PdfToken: token, AvailableItems: availableItems,
@@ -659,7 +656,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 order.PartQtys.Add(new OrderPartQty
                 {
                     PartName = $"{number} · {part.PartName}", SourcePartId = part.Id,
-                    Qty = line.TotalQty, PartOrder = partOrder++,
+                    Qty = line.TotalQty, PartOrder = partOrder++, ContractDetails = ContractLineSnapshot.Write(line.ContractLines),
                 });
             }
         }
@@ -816,7 +813,12 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
             var match = existing.PartQtys.FirstOrDefault(q => qty.SourcePartId.HasValue
                 ? q.SourcePartId == qty.SourcePartId
                 : q.SourcePartId == null && q.PartName == qty.PartName);
-            if (match is not null) match.Qty = checked(match.Qty + qty.Qty);
+            if (match is not null)
+            {
+                match.Qty = checked(match.Qty + qty.Qty);
+                match.ContractDetails = ContractLineSnapshot.Write(ContractLineSnapshot.Read(match.ContractDetails)
+                    .Concat(ContractLineSnapshot.Read(qty.ContractDetails)));
+            }
             else
             {
                 qty.PartOrder = nextOrder++;
@@ -861,15 +863,17 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         List<PdfWord> words;
         try { words = ReadOrderWords(token); }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
-        var draftLines = PdfImportParse.BuildDraftLines(PdfTableExtractor.ExtractRows(words));
+        var draftLines = DraftLines(ParseDocument(words).Rows);
         var matched = PdfImportParse.MatchItems(draftLines,
             product.Parts.Select(p => p.PartName).Distinct());
 
         // 命中行（MatchedItemName != null）建明细；用 ImportConfirmLine 复用 BuildLines。
         var confirmLines = matched
             .Where(m => m.MatchedItemName != null)
-            .Select(m => new ImportConfirmLine(m.MatchedItemName!, m.TotalQty))
+            .Select(m => new ImportConfirmLine(m.MatchedItemName!, m.TotalQty, m.UnitPrice, ContractLines: m.ContractLines))
             .ToList();
+
+        if (confirmLines.Count == 0) return BadRequest(new { error = "原单未识别到与所选产品匹配的部位，订单仍待补产品" });
 
         order.ProductId = product.Id;
         order.PendingProduct = false;
@@ -906,6 +910,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 SourcePartId = matchedPart.Id,
                 Qty = cl.TotalQty,
                 PartOrder = partOrder++,
+                ContractDetails = ContractLineSnapshot.Write(cl.ContractLines),
             });
         }
         return partQtys;

@@ -15,19 +15,19 @@ public static class PdfImportParse
     public record ProductNoMa(string ProductNo, bool IsMa);
 
     /// <summary>PDF 原始明细行：子件名（含后缀）+ 本行数量</summary>
-    public record RawLine(string ItemRaw, int Qty, double UnitPrice = 0);
+    public record RawLine(string ItemRaw, int Qty, double UnitPrice = 0, List<ContractLine>? ContractLines = null);
 
     /// <summary>保留每条合同明细所属款号；同一合同可以包含多个款号。</summary>
-    public record ProductRawLine(string ProductNo, bool IsMa, string ItemRaw, int Qty, double UnitPrice = 0);
+    public record ProductRawLine(string ProductNo, bool IsMa, string ItemRaw, int Qty, double UnitPrice = 0, List<ContractLine>? ContractLines = null);
 
     /// <summary>按子件合计后的聚合结果</summary>
     public record AggItem(string ItemName, int TotalQty, int MergedRows, double UnitPrice);
 
     /// <summary>含原始名+归一名+合计的草稿行，供前端预览和匹配</summary>
-    public record DraftLine(string PdfItemName, string NormalizedName, int TotalQty, int MergedRows, double UnitPrice = 0);
+    public record DraftLine(string PdfItemName, string NormalizedName, int TotalQty, int MergedRows, double UnitPrice = 0, List<ContractLine>? ContractLines = null);
 
     /// <summary>匹配产品库后的结果行：MatchedItemName 非 null = 绿（命中），null = 红（未命中）</summary>
-    public record MatchedLine(string PdfItemName, int TotalQty, int MergedRows, string? MatchedItemName, double UnitPrice);
+    public record MatchedLine(string PdfItemName, int TotalQty, int MergedRows, string? MatchedItemName, double UnitPrice, List<ContractLine>? ContractLines = null);
 
     // ─────────────────────────────────────────────────────────────────────────
     // 函数 1：ParseProductNoAndMa
@@ -38,11 +38,10 @@ public static class PdfImportParse
     public static ProductNoMa ParseProductNoAndMa(string cell)
     {
         var s = cell?.Trim() ?? "";
-        // MA 标记不区分大小写
-        bool isMa = s.Contains("MA", StringComparison.OrdinalIgnoreCase);
-        // 提取第一段连续数字作为款号
-        var m = Regex.Match(s, @"\d+");
-        return new ProductNoMa(m.Success ? m.Value : "", isMa);
+        // MA 可紧跟数字款号，字母前缀中的 MA 则属于款号本身。
+        const string marker = @"(?i)(?<![A-Za-z])MA(?![A-Za-z0-9])";
+        var m = Regex.Match(Regex.Replace(s, marker, " "), @"(?:[A-Za-z]+[-_]?)?\d+[A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*");
+        return new ProductNoMa(m.Value, Regex.IsMatch(s, marker));
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -117,7 +116,8 @@ public static class PdfImportParse
             NormalizedName: a.ItemName,
             TotalQty:       a.TotalQty,
             MergedRows:     a.MergedRows,
-            UnitPrice:      a.UnitPrice
+            UnitPrice:      a.UnitPrice,
+            ContractLines: rowList.Where(r => NormalizeItemName(r.ItemRaw) == a.ItemName).SelectMany(r => r.ContractLines ?? []).ToList()
         )).ToList();
     }
 
@@ -141,7 +141,8 @@ public static class PdfImportParse
             TotalQty:         l.TotalQty,
             MergedRows:       l.MergedRows,
             MatchedItemName:  set.Contains(l.NormalizedName) ? l.NormalizedName : null,
-            UnitPrice:        l.UnitPrice
+            UnitPrice:        l.UnitPrice,
+            ContractLines:    l.ContractLines
         )).ToList();
     }
 }

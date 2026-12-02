@@ -70,10 +70,10 @@ public static class OcrOrderParser
                 var low = i == anchors.Count - 1 ? footer : (anchor.Top + anchors[i + 1].Top) / 2;
                 var cell = pageWords.Where(w => w.Top < Math.Min(high, quantityHeader.Top - 15) && w.Top > low).ToList();
                 var productWord = cell.Where(w => w.CenterX < qtyX * 0.27)
-                    .OrderByDescending(w => w.Top).Select(w => Regex.Match(w.Text, @"\d{4,6}"))
-                    .FirstOrDefault(match => match.Success);
+                    .OrderByDescending(w => w.Top).Select(w => ParseProductNoAndMa(w.Text))
+                    .FirstOrDefault(m => m.ProductNo.Length > 0);
                 if (productWord is null) continue;
-                var productNo = productWord.Value;
+                var productNo = productWord.ProductNo;
                 var nameWords = cell.Where(w => w.CenterX >= qtyX * 0.25 && w.CenterX < qtyX * 0.51).ToList();
                 var nameLines = new List<List<PdfWord>>();
                 foreach (var word in nameWords.OrderByDescending(w => w.Top))
@@ -87,9 +87,10 @@ public static class OcrOrderParser
                 var priceText = string.Concat(cell.Where(w => w.CenterX >= qtyRight && w.CenterX < priceX + (priceX - qtyX) * 0.5)
                     .OrderBy(w => w.Left).Select(w => w.Text));
                 var priceMatch = Regex.Match(priceText.Replace(" ", ""), @"(?:HK\$)?(\d+\.\d+)");
-                var price = priceMatch.Success && double.TryParse(priceMatch.Groups[1].Value, NumberStyles.Float,
-                    CultureInfo.InvariantCulture, out var value) ? value : 0;
-                rows.Add(new ProductRawLine(productNo, cell.Any(w => w.Text.Contains("MA", StringComparison.OrdinalIgnoreCase)), name, anchor.Qty, price));
+                double? price = priceMatch.Success && double.TryParse(priceMatch.Groups[1].Value, NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out var value) ? value : null;
+                var detail = new ContractLine(productNo, name, null, null, null, null, anchor.Qty, price, null, null);
+                rows.Add(new ProductRawLine(productNo, productWord.IsMa || cell.Any(w => w.Text.Trim().Equals("MA", StringComparison.OrdinalIgnoreCase) || w.Text.Contains("总MA", StringComparison.OrdinalIgnoreCase)), name, anchor.Qty, price ?? 0, [detail]));
             }
         }
         return (new PdfTableExtractor.ImportHead(orderNo, dates.FirstOrDefault(), dates.Skip(1).Cast<DateTime?>().FirstOrDefault()), rows);

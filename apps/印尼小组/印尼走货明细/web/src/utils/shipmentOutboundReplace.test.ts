@@ -61,6 +61,22 @@ it.each([0, .0001, 1.0001])('一笔换成多笔时，原重量 %s 精确保留�
   expect(display[0].outbound_ids).toEqual([8, 9])
 })
 
+it('已有共箱分配再次拆成两个批次，保存回读后整组仍共用一份装箱明细', () => {
+  const sibling = { ...row, _rowKey: 2, id: 12, material_id: -2, outbound_id: 11 }
+  const shared = { ...row, qty: 6, kg: .6 }
+  const rows = [shared, { ...sibling, qty: 4, kg: .4 }]
+  const before = new Map(rows.map(item => [item.material_id, item.material_snapshot]))
+  const replaced = replaceShipmentOutboundBatches(rows, 1, [
+    { source, qty: 2 }, { source: { ...source, outbound_id: 10 }, qty: 4 },
+  ], master, before, 'second-split')
+  const reopened = replaced.map((item, i) => ({ ...item, _rowKey: i + 1, material_id: -i - 1 }))
+  const materials = new Map(reopened.map(item => [item.material_id, item.material_snapshot]))
+  const display = consolidateShipmentItems(reopened, materials)
+  expect(display).toHaveLength(1)
+  expect(display[0]).toMatchObject({ qty: 10, kg: 1, cartons: 2, qty_per_carton: '1/4 2/6' })
+  expect(display[0].outbound_ids).toEqual([8, 10, 11])
+})
+
 it('禁止更换成另一物料、缺价、超余额、数量不符或破坏共箱范围的来源，失败不改原数据', () => {
   const before = structuredClone(row)
   expect(() => replaceShipmentOutboundBatches([row], 1, [{ source, qty: 10 }], { ...master, id: 67 }, materials, 'G')).toThrow('同一物料')

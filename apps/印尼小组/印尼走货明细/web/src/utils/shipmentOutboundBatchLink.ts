@@ -87,13 +87,15 @@ export function linkShipmentOutboundBatches<T extends BatchRow>(
   if (linked.length > 1) {
     if (!groupId || groupId.length > 64) throw new Error('关联分组无效，请重新打开关联出库')
     const snapshot = linked[0].material_snapshot || currentMaterial
+    // Splitting one allocation again still uses the packing of its siblings.
+    const packingGroup = row.material_snapshot?.shipment_outbound_link_group || groupId
     linked.forEach((item, index) => {
       // The snapshot persists this explicitly confirmed grouping through reload.
       // All batches share the same physical cartons and packing schedule.
       item.material_snapshot = { ...snapshot, id: material.id, name_zh: material.name_zh,
         product_code: material.product_code || material.related_product_code, spec: material.spec,
         ...(!row.material_snapshot ? { shipment_hs_product_fallback: true } : {}),
-        shipment_outbound_link_group: groupId }
+        shipment_outbound_link_group: packingGroup }
       item.carton_group = row.carton_group || (Number(row.cartons) > 0 ? groupId : undefined)
       if (index) { item._rowKey = undefined; item.id = undefined }
     })

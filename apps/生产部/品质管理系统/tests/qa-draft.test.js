@@ -13,7 +13,7 @@ function harness(){
  const window={__QC_AUTH:auth,addEventListener(){},__QC_REQUEST:async(_url,options)=>new Promise(resolve=>requests.push({body:JSON.parse(options.body),resolve}))};
  const c=vm.createContext({window,URL,AbortController,location:{href:'http://127.0.0.1/'},document:{currentScript:null,getElementById:el,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},todayStr:()=>day,getCompany:()=>auth.company,canView:()=>true,effPerms:()=>({records:{e:1}}),QC_COMPANIES:[{id:auth.company}],setTimeout:fn=>{timers.set(++seq,fn);return seq},clearTimeout:id=>timers.delete(id),console});
  let src=fs.readFileSync(path.join(__dirname,'../qa-application.js'),'utf8');
- src=src.replace(/\}\)\(\);\s*$/, 'window.fixture={set:c=>session=c,changedApplication,saveApplication,flushApplication,closingWrites,draftKey,applyValues,formValues,syncGenerationDate,sameEditableValues,applicationSelection,fitDescription,singleNameInDescription,fillDescriptionRows,sourceDefaults};})();');vm.runInContext(src,c);
+ src=src.replace(/\}\)\(\);\s*$/, 'window.fixture={set:c=>session=c,changedApplication,saveApplication,flushApplication,closingWrites,draftKey,applyValues,formValues,sameEditableValues,applicationSelection,fitDescription,singleNameInDescription,fillDescriptionRows,sourceDefaults};})();');vm.runInContext(src,c);
  const context={auth,user:auth.user,username:'fixture',company:auth.company,csrfToken:'synthetic',editable:true,loaded:true,loading:false,version:1,record:{id:1},generationDate:day,savedJSON:JSON.stringify(data)};
  window.fixture.set(context);
  return {context,storage,timers,requests,window,document:c.document,el,setDay:v=>day=v,fixture:window.fixture,change:v=>{el('qa_sampleQty').value=v;window.fixture.changedApplication()},ack:async(i=0)=>{const q=requests[i];q.resolve({ok:true,json:async()=>({ok:true,application:{recordId:1,version:i+2,data:q.body.data,updatedAt:'2026-11-18T00:00:00Z',updatedBy:'fixture'}})});await new Promise(resolve=>setImmediate(resolve))}};
@@ -36,23 +36,21 @@ test('an unsuccessful write retains the latest reverted value locally',async()=>
  assert.equal(JSON.parse([...h.storage.values()][0]).data.sampleQty,'3');
 });
 
-test('loading a saved applicant preserves the actual name and uses the generation date',()=>{
+test('loading a saved application preserves its chosen date and applicant',()=>{
  const h=harness();
  h.fixture.applyValues({requester:'张三',receivedDate:'2026-10-30',sampleQty:'8 PCS',description:'已填写的样板描述',standards:[],tests:[]});
  const fields=h.fixture.formValues();
- assert.equal(fields.requester,'张三');assert.equal(fields.receivedDate,'2026-11-19');
+ assert.equal(fields.requester,'张三');assert.equal(fields.receivedDate,'2026-10-30');
  assert.equal(fields.sampleQty,'8 PCS');assert.equal(fields.description,'已填写的样板描述');
 });
-test('regenerating on another day updates the date without changing the applicant',()=>{
- const h=harness();h.el('qa_requester').value='实际申请人';h.setDay('2026-11-20');
- assert.equal(h.fixture.syncGenerationDate(h.context),true);
- assert.equal(h.fixture.formValues().receivedDate,'2026-11-20');
- assert.equal(h.fixture.formValues().requester,'实际申请人');
- assert.equal(h.context.generationDate,'2026-11-20');
+test('date edits survive changes to other fields and a change of calendar day',()=>{
+ const h=harness();h.el('qa_requester').value='实际申请人';h.el('qa_receivedDate').value='2026-11-03';h.setDay('2026-12-02');
+ h.change('12 PCS');assert.equal(h.fixture.formValues().receivedDate,'2026-11-03');assert.equal(h.fixture.formValues().requester,'实际申请人');
+ assert.equal(JSON.parse([...h.storage.values()][0]).data.receivedDate,'2026-11-03');
 });
-test('generation-date-only differences do not turn a saved equivalent draft into a conflict',()=>{
+test('different chosen dates are real draft edits and cannot be ignored in conflict comparison',()=>{
  const h=harness();const original={...h.fixture.formValues(),requester:'实际申请人'};
- assert.equal(h.fixture.sameEditableValues(original,{...original,receivedDate:'2026-11-18'}),true);
+ assert.equal(h.fixture.sameEditableValues(original,{...original,receivedDate:'2026-11-18'}),false);
  assert.equal(h.fixture.sameEditableValues(original,{...original,requester:'另一个申请人'}),false);
  assert.equal(h.fixture.sameEditableValues(original,{...original,sampleQty:'9'}),false);
 });
@@ -187,4 +185,12 @@ test('empty saved applicants inherit inspectors while manual names and sample de
  assert.equal(h.fixture.sameEditableValues(saved,filled),true);
  h.fixture.applyValues({...saved,requester:'实际申请人'});assert.equal(h.fixture.formValues().requester,'实际申请人');
  assert.equal(h.fixture.sameEditableValues(saved,h.fixture.formValues()),false);
+});
+
+test('date-only edits are saved, acknowledged and restored without resetting to today',async()=>{
+ const h=harness();h.el('qa_receivedDate').value='2026-10-25';h.fixture.changedApplication();
+ assert.equal(h.context.dirty,true);const pending=h.fixture.saveApplication(h.context);
+ assert.equal(h.requests[0].body.data.receivedDate,'2026-10-25');await h.ack();assert.equal(await pending,true);
+ assert.equal(h.storage.size,0);h.setDay('2026-12-03');h.fixture.applyValues(JSON.parse(h.context.savedJSON));
+ assert.equal(h.fixture.formValues().receivedDate,'2026-10-25');assert.equal(h.fixture.sameEditableValues(h.fixture.formValues(),JSON.parse(h.context.savedJSON)),true);
 });

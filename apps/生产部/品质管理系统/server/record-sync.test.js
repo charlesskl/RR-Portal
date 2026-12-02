@@ -67,7 +67,7 @@ function browser() {
   const sandbox = { window: {}, location: { pathname: '/qc/' }, console: { log() {}, warn() {} },
     document: { addEventListener() {}, getElementById() { return null; } }, localStorage: { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) },
     XMLHttpRequest: class { open() {} send() { this.status = 200; this.responseText = JSON.stringify({ records: [], user: { username: 'fixture-admin', role: 'admin', enabled: true }, companies: ['dg-xingxin'], csrfToken: 'fixture-csrf' }); } },
-    fetch: (url, options) => new Promise(resolve => requests.push({ url, body: JSON.parse(options.body), resolve })), setTimeout() {} };
+    fetch: (url, options) => new Promise(resolve => requests.push({ url, body: JSON.parse(options.body), resolve })), setTimeout() {}, clearTimeout() {} };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../qc-backend.js'), 'utf8'), sandbox);
   return { window: sandbox.window, requests };
 }

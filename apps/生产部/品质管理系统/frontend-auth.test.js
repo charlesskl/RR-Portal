@@ -14,7 +14,7 @@ const auth = user => ({ ok: true, user: user || admin, companies: [company], csr
 const bootstrap = user => ({ ...auth(user), records: [], nextId: 501, users: [admin], partners: [], defectLib: [] });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function browser({ authenticated = true, pathname = '/qc/', cached = [], handler, storageFull = false, selectedCompany = company, serverCompany = selectedCompany, historyState = null } = {}) {
-  const store = new Map(cached), elements = new Map(), calls = [], messages = [], listeners = [], unloadListeners = new Set();
+  const store = new Map(cached), elements = new Map(), calls = [], messages = [], listeners = [], unloadListeners = new Set(), timers = [];
   if (selectedCompany !== company) store.set('xingxin_qms_company',selectedCompany);
   let data = { ...bootstrap(),companies:[serverCompany] }, status = authenticated ? 200 : 401, reloads = 0, shows = 0;
   function element(id, value = '') {
@@ -28,7 +28,8 @@ function browser({ authenticated = true, pathname = '/qc/', cached = [], handler
   const button = element('loginButton');
   const ctx = { console: { log() {}, warn() {}, error() {} }, URLSearchParams, URL, Blob, Promise,
     XLSX, __QC_DRAFT_EXCEL: draftExcel,
-    setTimeout() {}, clearTimeout() {}, setInterval() {}, requestAnimationFrame() {},
+    setTimeout(fn, delay) { const timer = { fn, delay, cancelled: false }; timers.push(timer); return timer; },
+    clearTimeout(timer) { if (timer) timer.cancelled = true; }, setInterval() {}, requestAnimationFrame() {},
     addEventListener(event, fn) { if (event === 'beforeunload') unloadListeners.add(fn); },
     removeEventListener(event, fn) { if (event === 'beforeunload') unloadListeners.delete(fn); }, navigator: {},
     location: { pathname, search: '', hash: '', reload() { reloads++; } }, history: { state: historyState, replaceState(state, title, url) { this.state = state; ctx.replaced = url; } },
@@ -63,7 +64,7 @@ function browser({ authenticated = true, pathname = '/qc/', cached = [], handler
   ctx._showApp = () => shows++;
   ctx.renderUsersPage = () => {};
   const run = code => vm.runInContext(code, ctx);
-  return { ctx, store, elements, calls, messages, run, button, listeners, unloadListeners,
+  return { ctx, store, elements, calls, messages, run, button, listeners, unloadListeners, timers,
     setBootstrap(value, code = 200) { data = value; status = code; }, get shows() { return shows; }, get reloads() { return reloads; } };
 }
 
@@ -1054,4 +1055,95 @@ test('full storage closes the reminder for this page without deleting archive or
  const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice');banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
  assert.equal(banner.style.display,'none');assert.equal(b.store.get(backup),original);assert.equal(b.ctx.localStorage.setItem,writer);
  b.ctx.__QC_BOOTSTRAP();assert.equal(banner.style.display,'none');restore();
+});
+
+
+for (const [status, error] of [[403, '缺少审核权限'], [409, '记录已被其他人修改或删除，整批修改未保存']]) {
+  test('retry exposes HTTP ' + status + ' server reason and preserves the exact pending edit', async () => {
+    const b = browser({ handler: url => url.includes('/api/records') ? { ok: false, status, json: async () => ({ error }) } : undefined });
+    b.ctx.__QC_MARK_DELETED([3]);
+    assert.equal(await b.ctx.__QC_SYNC_NOW(), false);
+    const key = prefix + 'pending_records_' + encodeURIComponent(admin.username);
+    const before = JSON.parse(b.store.get(key));
+    const retry = b.ctx.document.getElementById('qcSyncNotice').children.filter(el => el.textContent === '重试同步').at(-1);
+    const pending = retry.onclick();
+    assert.equal(b.ctx.document.getElementById('qcSyncNotice').children.at(-1).textContent, '同步中…');
+    assert.equal(b.ctx.document.getElementById('qcSyncNotice').children.at(-1).disabled, true);
+    assert.equal(await pending, false);
+    assert.match(b.ctx.__QC_SYNC_NOTICE, new RegExp('HTTP ' + status));
+    assert.ok(b.ctx.__QC_SYNC_NOTICE.includes(error));
+    assert.equal(b.ctx.__QC_LAST_SYNC.error, error);
+    const after = JSON.parse(b.store.get(key));
+    assert.deepEqual(after.state, before.state); assert.deepEqual(after.deletedIds, before.deletedIds);
+    assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), [3]);
+    assert.equal(b.ctx.document.getElementById('qcSyncNotice').children.at(-1).disabled, false);
+    assert.equal(b.messages.some(m => m.type === 'success'), false);
+  });
+}
+
+test('retry button sends once while busy and reports success only after record acknowledgement', async () => {
+  let first = true, release;
+  const b = browser({ handler: url => {
+    if (!url.includes('/api/records')) return;
+    if (first) { first = false; return { ok: false, status: 500 }; }
+    return new Promise(resolve => { release = resolve; });
+  } });
+  b.ctx.__QC_MARK_DELETED([3]); await b.ctx.__QC_SYNC_NOW();
+  const retry = b.ctx.document.getElementById('qcSyncNotice').children.at(-1);
+  const pending = retry.onclick(); await tick();
+  await retry.onclick();
+  assert.equal(b.calls.filter(c => c.url.includes('/api/records')).length, 2);
+  assert.equal(b.messages.some(m => m.type === 'success'), false);
+  assert.ok(b.store.has(prefix + 'pending_records_' + admin.username));
+  release({ ok: true, status: 200 }); assert.equal(await pending, true);
+  assert.equal(b.ctx.document.getElementById('qcSyncNotice').style.display, 'none');
+  assert.equal(b.messages.at(-1).text, '验货记录已同步到服务器');
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), []);
+  assert.equal(b.store.has(prefix + 'pending_records_' + admin.username), false);
+});
+
+test('record retry identifies a remaining defect-library failure without replaying that write', async () => {
+  let failRecords = true;
+  const b = browser({ handler: url => {
+    if (url.includes('/api/defects')) return { ok: false, status: 403, json: async () => ({ error: '不能修改不良库' }) };
+    if (url.includes('/api/records') && failRecords) return { ok: false, status: 500 };
+  } });
+  b.listeners[0]();
+  b.ctx._saveDefectLib([{ name: 'session defect' }]); await tick();
+  await b.ctx.__QC_SYNC_NOW(); failRecords = false;
+  assert.equal(await b.ctx.document.getElementById('qcSyncNotice').children.at(-1).onclick(), true);
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /不良描述库（HTTP 403）：不能修改不良库/);
+  assert.doesNotMatch(b.ctx.__QC_SYNC_NOTICE, /验货记录（HTTP/);
+  assert.equal(b.calls.filter(c => c.url.includes('/api/defects')).length, 1);
+  assert.equal(b.messages.some(m => m.type === 'success'), false);
+});
+
+for (const waitingForBody of [false, true]) test('30-second timeout releases queue, preserves draft and ignores late ' + (waitingForBody ? 'body' : 'response'), async () => {
+  let release, first = true;
+  const b = browser({ handler: url => {
+    if (!url.includes('/api/records') || !first) return;
+    first = false;
+    return waitingForBody ? { ok: true, status: 200, json: () => new Promise(resolve => { release = resolve; }) } :
+      new Promise(resolve => { release = resolve; });
+  } });
+  b.ctx.__QC_MARK_DELETED([3]); const pending = b.ctx.__QC_SYNC_NOW(); await tick();
+  const timer = b.timers.find(t => t.delay === 30000 && !t.cancelled); assert.ok(timer); timer.fn();
+  assert.equal(await pending, false); assert.match(b.ctx.__QC_SYNC_NOTICE, /超过30秒/);
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), [3]);
+  assert.ok(b.store.has(prefix + 'pending_records_' + admin.username));
+  release(waitingForBody ? { ok: true, confirmedRecords: [], confirmedDeletedIds: [3] } : { ok: true, status: 200 }); await tick();
+  assert.equal(b.ctx.__QC_LAST_SYNC.ok, false);
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), [3]);
+  assert.equal(await b.ctx.__QC_SYNC_NOW(), true);
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), []);
+});
+
+test('non-JSON error body uses a readable fallback and server text remains plain text', async () => {
+  const b = browser({ handler: url => url.includes('/api/records') ? { ok: false, status: 403, json: async () => { throw new Error('html gateway'); } } : undefined });
+  assert.equal(await b.ctx.__QC_SYNC_NOW(), false);
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /HTTP 403.*当前账号无权/);
+  const c = browser({ handler: url => url.includes('/api/records') ? { ok: false, status: 409, json: async () => ({ error: '<img src=x onerror=alert(1)>' }) } : undefined });
+  await c.ctx.__QC_SYNC_NOW();
+  assert.ok(c.ctx.document.getElementById('qcSyncNotice').textContent.includes('<img src=x onerror=alert(1)>'));
+  assert.equal(c.ctx.document.getElementById('qcSyncNotice').innerHTML, '');
 });

@@ -14,7 +14,7 @@ const auth = user => ({ ok: true, user: user || admin, companies: [company], csr
 const bootstrap = user => ({ ...auth(user), records: [], nextId: 501, users: [admin], partners: [], defectLib: [] });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function browser({ authenticated = true, pathname = '/qc/', cached = [], handler, storageFull = false, selectedCompany = company, serverCompany = selectedCompany, historyState = null } = {}) {
-  const store = new Map(cached), elements = new Map(), calls = [], messages = [], listeners = [], unloadListeners = new Set();
+  const store = new Map(cached), elements = new Map(), calls = [], messages = [], listeners = [], unloadListeners = new Set(), timers = [];
   if (selectedCompany !== company) store.set('xingxin_qms_company',selectedCompany);
   let data = { ...bootstrap(),companies:[serverCompany] }, status = authenticated ? 200 : 401, reloads = 0, shows = 0;
   function element(id, value = '') {
@@ -28,7 +28,8 @@ function browser({ authenticated = true, pathname = '/qc/', cached = [], handler
   const button = element('loginButton');
   const ctx = { console: { log() {}, warn() {}, error() {} }, URLSearchParams, URL, Blob, Promise,
     XLSX, __QC_DRAFT_EXCEL: draftExcel,
-    setTimeout() {}, clearTimeout() {}, setInterval() {}, requestAnimationFrame() {},
+    setTimeout(fn, delay) { const timer = { fn, delay, cancelled: false }; timers.push(timer); return timer; },
+    clearTimeout(timer) { if (timer) timer.cancelled = true; }, setInterval() {}, requestAnimationFrame() {},
     addEventListener(event, fn) { if (event === 'beforeunload') unloadListeners.add(fn); },
     removeEventListener(event, fn) { if (event === 'beforeunload') unloadListeners.delete(fn); }, navigator: {},
     location: { pathname, search: '', hash: '', reload() { reloads++; } }, history: { state: historyState, replaceState(state, title, url) { this.state = state; ctx.replaced = url; } },
@@ -63,7 +64,7 @@ function browser({ authenticated = true, pathname = '/qc/', cached = [], handler
   ctx._showApp = () => shows++;
   ctx.renderUsersPage = () => {};
   const run = code => vm.runInContext(code, ctx);
-  return { ctx, store, elements, calls, messages, run, button, listeners, unloadListeners,
+  return { ctx, store, elements, calls, messages, run, button, listeners, unloadListeners, timers,
     setBootstrap(value, code = 200) { data = value; status = code; }, get shows() { return shows; }, get reloads() { return reloads; } };
 }
 
@@ -1004,4 +1005,177 @@ test('a saved download rechecks the stored archive owner and company at click ti
     download.onclick();
     assert.equal([...b.elements.values()].filter(el => el.download).length, before);
   }
+});
+
+
+test('closing parked-draft reminder persists only acknowledgement and keeps backups downloadable after reload',async()=>{
+ const server=[versioned(1,'server','2026-11-03T02:00:00Z')];
+ const {b,original}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server});
+ assert.equal(b.ctx.__QC_CONTINUE_AFTER_CONFLICT(),true);
+ const backup=[...b.store.keys()].find(k=>k.includes('_conflict_')),before=JSON.stringify(b.run('state.records')),posts=b.calls.filter(c=>c.method==='POST').length;
+ const banner=b.elements.get('qcSyncNotice')||[...b.elements.values()].find(e=>e.id==='qcSyncNotice');
+ const close=banner.children.filter(e=>e.textContent==='关闭提示').at(-1);assert.ok(close);close.onclick();
+ assert.equal(banner.style.display,'none');assert.equal(b.store.get(backup),original);assert.equal(JSON.stringify(b.run('state.records')),before);assert.equal(b.calls.filter(c=>c.method==='POST').length,posts);
+ const compact=[...b.elements.values()].find(e=>e.id==='qcSavedDraftsToggle');assert.equal(compact.style.display,'');
+ compact.onclick();assert.notEqual(banner.style.display,'none');assert.equal(compact.style.display,'none');
+ const downloads=[...b.elements.values()].filter(e=>e.download).length;banner.children.filter(e=>e.textContent==='下载已保留草稿').at(-1).onclick();assert.equal([...b.elements.values()].filter(e=>e.download).length,downloads+1);
+ banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
+ const next=browser({cached:[...b.store]});next.setBootstrap({...bootstrap(),records:server});next.ctx.__QC_BOOTSTRAP();next.ctx.initData();
+ const restored=[...next.elements.values()].find(e=>e.id==='qcSyncNotice');assert.equal(restored.style.display,'none');assert.equal(next.store.get(backup),original);
+ assert.equal([...next.elements.values()].find(e=>e.id==='qcSavedDraftsToggle').style.display,'');
+});
+test('closing an old reminder never hides a new conflict or a failed current sync',async()=>{
+ const server=[versioned(1,'server','2026-11-03T02:00:00Z')];
+ const {b}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server});b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+ const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice'),close=banner.children.filter(e=>e.textContent==='关闭提示').at(-1);close.onclick();
+ b.store.set(prefix+'records',JSON.stringify({records:[...server,versioned(501,'new')],nextId:502}));assert.equal(await b.ctx.__QC_SYNC_NOW(),false);
+ assert.notEqual(banner.style.display,'none');const message=banner.textContent;close.onclick();assert.notEqual(banner.style.display,'none');assert.equal(banner.textContent,message);
+ const oldCompact=[...b.elements.values()].find(e=>e.id==='qcSavedDraftsToggle');oldCompact.onclick();assert.equal(banner.textContent,message);assert.notEqual(banner.style.display,'none');
+ b.setBootstrap({...bootstrap(),records:[versioned(1,'remote-new','2026-11-03T04:00:00Z')]});b.ctx.__QC_BOOTSTRAP();
+ assert.equal(b.ctx.__QC_DRAFT_RECOVERY_BLOCKED,false);
+ const oldDraft=JSON.parse([...b.store].find(([k])=>k.includes('_conflict_'))[1]);oldDraft.token='another-conflict';
+ b.store.set(prefix+'pending_records_qc-admin',JSON.stringify(oldDraft));b.ctx.__QC_BOOTSTRAP();
+ assert.equal(b.ctx.__QC_DRAFT_RECOVERY_BLOCKED,true);assert.notEqual(banner.style.display,'none');close.onclick();assert.notEqual(banner.style.display,'none');
+});
+test('acknowledging one archived draft does not dismiss new archives or another owner reminder',async()=>{
+ const {b,original}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server:[]});b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+ const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice');banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
+ const base=prefix+'pending_records_qc-admin_conflict_',newKey=base+'new-archive';b.store.set(newKey,original);b.store.set(prefix+'records_parked_qc-admin/new-archive',newKey);
+ b.ctx.__QC_BOOTSTRAP();assert.notEqual(banner.style.display,'none');
+ assert.equal(b.store.get(newKey),original);
+ const alice=prefix+'pending_records_alice_conflict_alice-archive',aliceRaw=JSON.stringify({...JSON.parse(original),owner:'alice'});
+ b.store.set(alice,aliceRaw);b.store.set(prefix+'records_parked_alice/alice-archive',alice);
+ const oldClose=banner.children.filter(e=>e.textContent==='关闭提示').at(-1);
+ b.setBootstrap(bootstrap({...admin,username:'alice'}));b.ctx.__QC_BOOTSTRAP();assert.notEqual(banner.style.display,'none');oldClose.onclick();
+ assert.equal(b.store.has(prefix+'records_parked_notice_alice'),false);assert.equal(b.store.get(alice),aliceRaw);
+});
+test('full storage closes the reminder for this page without deleting archive or changing global Storage',async()=>{
+ const {b,original}=await recoveryDraft({initial:[versioned(1,'old')],local:[versioned(1,'edit')],server:[]});b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+ const restore=failDraftStorage(b,true),writer=b.ctx.localStorage.setItem,backup=[...b.store.keys()].find(k=>k.includes('_conflict_'));
+ const banner=[...b.elements.values()].find(e=>e.id==='qcSyncNotice');banner.children.filter(e=>e.textContent==='关闭提示').at(-1).onclick();
+ assert.equal(banner.style.display,'none');assert.equal(b.store.get(backup),original);assert.equal(b.ctx.localStorage.setItem,writer);
+ b.ctx.__QC_BOOTSTRAP();assert.equal(banner.style.display,'none');restore();
+});
+
+
+for (const [status, error] of [[403, '缺少审核权限'], [409, '记录已被其他人修改或删除，整批修改未保存']]) {
+  test('retry exposes HTTP ' + status + ' server reason and preserves the exact pending edit', async () => {
+    const b = browser({ handler: url => url.includes('/api/records') ? { ok: false, status, json: async () => ({ error }) } : undefined });
+    b.ctx.__QC_MARK_DELETED([3]);
+    assert.equal(await b.ctx.__QC_SYNC_NOW(), false);
+    const key = prefix + 'pending_records_' + encodeURIComponent(admin.username);
+    const before = JSON.parse(b.store.get(key));
+    const retry = b.ctx.document.getElementById('qcSyncNotice').children.filter(el => el.textContent === '重试同步').at(-1);
+    const pending = retry.onclick();
+    assert.equal(b.ctx.document.getElementById('qcSyncNotice').children.at(-1).textContent, '同步中…');
+    assert.equal(b.ctx.document.getElementById('qcSyncNotice').children.at(-1).disabled, true);
+    assert.equal(await pending, false);
+    assert.match(b.ctx.__QC_SYNC_NOTICE, new RegExp('HTTP ' + status));
+    assert.ok(b.ctx.__QC_SYNC_NOTICE.includes(error));
+    assert.equal(b.ctx.__QC_LAST_SYNC.error, error);
+    const after = JSON.parse(b.store.get(key));
+    assert.deepEqual(after.state, before.state); assert.deepEqual(after.deletedIds, before.deletedIds);
+    assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), [3]);
+    assert.equal(b.ctx.document.getElementById('qcSyncNotice').children.at(-1).disabled, false);
+    assert.equal(b.messages.some(m => m.type === 'success'), false);
+  });
+}
+
+test('retry button sends once while busy and reports success only after record acknowledgement', async () => {
+  let first = true, release;
+  const b = browser({ handler: url => {
+    if (!url.includes('/api/records')) return;
+    if (first) { first = false; return { ok: false, status: 500 }; }
+    return new Promise(resolve => { release = resolve; });
+  } });
+  b.ctx.__QC_MARK_DELETED([3]); await b.ctx.__QC_SYNC_NOW();
+  const retry = b.ctx.document.getElementById('qcSyncNotice').children.at(-1);
+  const pending = retry.onclick(); await tick();
+  await retry.onclick();
+  assert.equal(b.calls.filter(c => c.url.includes('/api/records')).length, 2);
+  assert.equal(b.messages.some(m => m.type === 'success'), false);
+  assert.ok(b.store.has(prefix + 'pending_records_' + admin.username));
+  release({ ok: true, status: 200 }); assert.equal(await pending, true);
+  assert.equal(b.ctx.document.getElementById('qcSyncNotice').style.display, 'none');
+  assert.equal(b.messages.at(-1).text, '验货记录已同步到服务器');
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), []);
+  assert.equal(b.store.has(prefix + 'pending_records_' + admin.username), false);
+});
+
+test('record retry identifies a remaining defect-library failure without replaying that write', async () => {
+  let failRecords = true;
+  const b = browser({ handler: url => {
+    if (url.includes('/api/defects')) return { ok: false, status: 403, json: async () => ({ error: '不能修改不良库' }) };
+    if (url.includes('/api/records') && failRecords) return { ok: false, status: 500 };
+  } });
+  b.listeners[0]();
+  b.ctx._saveDefectLib([{ name: 'session defect' }]); await tick();
+  await b.ctx.__QC_SYNC_NOW(); failRecords = false;
+  assert.equal(await b.ctx.document.getElementById('qcSyncNotice').children.at(-1).onclick(), true);
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /不良描述库（HTTP 403）：不能修改不良库/);
+  assert.doesNotMatch(b.ctx.__QC_SYNC_NOTICE, /验货记录（HTTP/);
+  assert.equal(b.calls.filter(c => c.url.includes('/api/defects')).length, 1);
+  assert.equal(b.messages.some(m => m.type === 'success'), false);
+});
+
+for (const waitingForBody of [false, true]) test('30-second timeout releases queue, preserves draft and ignores late ' + (waitingForBody ? 'body' : 'response'), async () => {
+  let release, first = true;
+  const b = browser({ handler: url => {
+    if (!url.includes('/api/records') || !first) return;
+    first = false;
+    return waitingForBody ? { ok: true, status: 200, json: () => new Promise(resolve => { release = resolve; }) } :
+      new Promise(resolve => { release = resolve; });
+  } });
+  b.ctx.__QC_MARK_DELETED([3]); const pending = b.ctx.__QC_SYNC_NOW(); await tick();
+  const timer = b.timers.find(t => t.delay === 30000 && !t.cancelled); assert.ok(timer); timer.fn();
+  assert.equal(await pending, false); assert.match(b.ctx.__QC_SYNC_NOTICE, /超过30秒/);
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), [3]);
+  assert.ok(b.store.has(prefix + 'pending_records_' + admin.username));
+  release(waitingForBody ? { ok: true, confirmedRecords: [], confirmedDeletedIds: [3] } : { ok: true, status: 200 }); await tick();
+  assert.equal(b.ctx.__QC_LAST_SYNC.ok, false);
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), [3]);
+  assert.equal(await b.ctx.__QC_SYNC_NOW(), true);
+  assert.deepEqual(Array.from(b.ctx.__QC_PENDING_DELETES), []);
+});
+
+test('non-JSON error body uses a readable fallback and server text remains plain text', async () => {
+  const b = browser({ handler: url => url.includes('/api/records') ? { ok: false, status: 403, json: async () => { throw new Error('html gateway'); } } : undefined });
+  assert.equal(await b.ctx.__QC_SYNC_NOW(), false);
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /HTTP 403.*当前账号无权/);
+  const c = browser({ handler: url => url.includes('/api/records') ? { ok: false, status: 409, json: async () => ({ error: '<img src=x onerror=alert(1)>' }) } : undefined });
+  await c.ctx.__QC_SYNC_NOW();
+  assert.ok(c.ctx.document.getElementById('qcSyncNotice').textContent.includes('<img src=x onerror=alert(1)>'));
+  assert.equal(c.ctx.document.getElementById('qcSyncNotice').innerHTML, '');
+});
+
+test('closing the visible archive notice leaves an archive added by another tab unacknowledged', async () => {
+  const { b, original } = await recoveryDraft({ initial: [versioned(1, 'old')], local: [versioned(1, 'edit')], server: [] });
+  b.ctx.__QC_CONTINUE_AFTER_CONFLICT();
+  const banner = b.ctx.document.getElementById('qcSyncNotice');
+  const close = banner.children.findLast(el => el.textContent === '关闭提示');
+  const another = prefix + 'pending_records_qc-admin_conflict_second';
+  b.store.set(another, original);
+  b.store.set(prefix + 'records_parked_qc-admin/second', another);
+  close.onclick();
+  assert.ok(!JSON.parse(b.store.get(prefix + 'records_parked_notice_qc-admin')).includes(another));
+  assert.notEqual(banner.style.display, 'none');
+  assert.equal(b.store.get(another), original);
+});
+
+test('starting another request keeps the failed account save visible without claiming a recoverable draft', async () => {
+  let finish;
+  const b = browser({ handler(url) {
+    if (url.includes('/api/users')) return { ok: false, status: 403, json: async () => ({ error: '账号未获保存' }) };
+    if (url.includes('/api/partners')) return new Promise(resolve => { finish = resolve; });
+  } });
+  assert.equal(await b.ctx.__QC_SAVE_USERS([admin]), false);
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /账号资料.*403.*账号未获保存/);
+  assert.doesNotMatch(b.ctx.__QC_SYNC_NOTICE, /草稿已保留/);
+  b.listeners[0]();
+  b.ctx._savePartners([]);
+  await tick();
+  assert.notEqual(b.ctx.document.getElementById('qcSyncNotice').style.display, 'none');
+  assert.match(b.ctx.__QC_SYNC_NOTICE, /账号资料.*403.*账号未获保存/);
+  finish({ ok: true, status: 200 });
+  await tick();
 });

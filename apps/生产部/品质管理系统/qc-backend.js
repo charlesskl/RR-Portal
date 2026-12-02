@@ -68,6 +68,7 @@
   window.__QC_AUTH = null;
   window.__QC_LAST_SYNC = null;
   var failedWrites = Object.create(null);
+  var recordRetryAuth = null;
 
   function publicUser(user) {
     var copy = Object.assign({}, user);
@@ -75,12 +76,56 @@
     delete copy.newPassword;
     return copy;
   }
-  function notice(message, error) {
-    if (blockedRecovery && recoveryIsCurrent() && message && message.indexOf('草稿') === -1) { message = recoveryMessage(); error = true; }
+  var hiddenDraftNotices = Object.create(null);
+  var savedNoticeOpenFor = null;
+  var savedNoticeClosable = false;
+  var syncNoticeHasError = false;
+  function savedNoticeKey(owner) { return PREFIX + 'records_parked_notice_' + encodeURIComponent(owner); }
+  function hiddenSavedDrafts(owner) {
+    var key = savedNoticeKey(owner);
+    if (hiddenDraftNotices[key]) return hiddenDraftNotices[key];
+    try { var list = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(list) ? list : []; }
+    catch (_) { return []; }
+  }
+  function closeSavedNotice(owner, visibleDrafts) {
+    if (!savedNoticeClosable) return;
+    if (!window.__QC_AUTH || window.__QC_AUTH.user.username !== owner || window.__QC_AUTH.company !== COMPANY) return;
+    var keys = visibleDrafts.map(function (draft) { return draft.backupKey; });
+    if (!keys.length) return;
+    try { localStorage.setItem(savedNoticeKey(owner),JSON.stringify(keys)); delete hiddenDraftNotices[savedNoticeKey(owner)]; }
+    catch (_) { hiddenDraftNotices[savedNoticeKey(owner)] = keys; }
+    savedNoticeOpenFor = null;
+    notice('',false);
+  }
+  function savedNoticeToggle(drafts, collapsed) {
+    var button = document.getElementById('qcSavedDraftsToggle');
+    if (!button && collapsed && document.body && document.createElement) {
+      button = document.createElement('button'); button.type = 'button'; button.id = 'qcSavedDraftsToggle';
+      button.className = 'btn-secondary'; button.style.cssText = 'position:fixed;bottom:12px;left:12px;z-index:99990;padding:6px 10px;font-size:12px;';
+      document.body.appendChild(button);
+    }
+    if (!button) return;
+    button.style.display = collapsed ? '' : 'none';
+    if (!collapsed) return;
+    var owner = drafts[0].owner;
+    button.textContent = '草稿备份（' + drafts.length + '）';
+    button.setAttribute('aria-label','展开已保留冲突草稿，可再次下载备份');
+    button.onclick = function () {
+      if (!savedNoticeClosable || !window.__QC_AUTH || window.__QC_AUTH.company !== COMPANY || window.__QC_AUTH.user.username !== owner) return;
+      savedNoticeOpenFor = savedNoticeKey(owner); notice('',false);
+    };
+  }
+  function notice(message, error, quiet) {
+    savedNoticeClosable = false;
+    if (!error && window.__QC_AUTH && Object.keys(failedWrites).length) {
+      message = syncFailureMessage(); error = true; quiet = true;
+    }
+    if (recoveryIsCurrent() && (!error || !message || message.indexOf('草稿') === -1)) { message = recoveryMessage(); error = true; }
+    syncNoticeHasError = !!error;
     window.__QC_SYNC_NOTICE = message;
     /* 例行成功不弹 toast：应用自身已有「记录已添加 ✓」等提示，
        同步层的「服务器已保存修改」会把它覆盖掉。错误状态照常提示。 */
-    if (error && typeof window.showToast === 'function') window.showToast(message, 'error');
+    if (error && !quiet && typeof window.showToast === 'function') window.showToast(message, 'error');
     var banner = document.getElementById('qcSyncNotice');
     if (!banner && document.body && document.createElement) {
       banner = document.createElement('div');
@@ -95,7 +140,12 @@
       /* 例行「服务器已保存修改」不占用底部横幅：全宽横幅会盖住右下角的操作提示（toast）。
          横幅只留给错误/草稿等需要用户处理的状态。 */
       var savedDrafts = savedConflictDrafts();
-      banner.style.display = (message && error) || savedDrafts.length ? '' : 'none';
+      savedNoticeClosable = !error && !!savedDrafts.length;
+      var owner = savedDrafts.length ? savedDrafts[0].owner : null;
+      var hiddenKeys = owner ? hiddenSavedDrafts(owner) : [];
+      var collapsed = !error && !!savedDrafts.length && savedNoticeOpenFor !== savedNoticeKey(owner) && savedDrafts.every(function (draft) { return hiddenKeys.indexOf(draft.backupKey) !== -1; });
+      banner.style.display = (message && error) || savedDrafts.length && !collapsed ? '' : 'none';
+      savedNoticeToggle(savedDrafts,collapsed);
       var hasRecordFailure = Object.keys(failedWrites).some(function (url) { return url.indexOf('/api/records') !== -1; });
       if (error && blockedRecovery && document.createElement) {
         ['继续录入', '放弃待恢复草稿', '下载草稿 Excel'].forEach(function (label, index) {
@@ -106,8 +156,10 @@
         });
       } else if (error && hasRecordFailure && document.createElement) {
         var retry = document.createElement('button');
-        retry.type = 'button'; retry.textContent = '重试同步'; retry.className = 'btn-primary'; retry.style.marginLeft = '12px';
-        retry.onclick = function () { window.__QC_SYNC_NOW(); };
+        retry.type = 'button'; retry.disabled = !!recordRetryAuth && recordRetryAuth === window.__QC_AUTH;
+        retry.textContent = retry.disabled ? '同步中…' : '重试同步'; retry.className = 'btn-primary'; retry.style.marginLeft = '12px';
+        var retryAuth = window.__QC_AUTH;
+        retry.onclick = function () { return retryRecords(retryAuth); };
         banner.appendChild(retry);
       } else if (savedDrafts.length && document.createElement) {
         if (!error) banner.textContent = '冲突草稿已保留在本机，可继续录入；请下载核对原草稿。';
@@ -118,11 +170,23 @@
           download.onclick = function () { downloadSavedDraft(draft); };
           banner.appendChild(download);
         });
+        if (!error) {
+          var close = document.createElement('button'); close.type = 'button'; close.textContent = '关闭提示';
+          close.className = 'btn-secondary'; close.style.marginLeft = '12px';
+          close.setAttribute('title','只收起提醒，草稿备份继续保留');
+          close.onclick = function () { closeSavedNotice(owner, savedDrafts); }; banner.appendChild(close);
+        }
       }
     }
   }
+  if (typeof window.addEventListener === 'function') window.addEventListener('storage', function (event) {
+    var auth = window.__QC_AUTH;
+    if (!auth || auth.company !== COMPANY || syncNoticeHasError || !event.key) return;
+    var owner = auth.user.username;
+    if (event.key.indexOf(parkedDraftPrefix(owner)) === 0 || event.key === savedNoticeKey(owner)) notice('', false);
+  });
   function clearAuth(message) {
-    memoryCache = Object.create(null); cacheOwner = null;
+    memoryCache = Object.create(null); cacheOwner = null; savedNoticeOpenFor = null;
     window.__QC_AUTH = null;
     window.__QC_BACKEND_OK = false;
     notice('', false);
@@ -598,42 +662,107 @@
   }
   window.__QC_BOOTSTRAP = syncBootstrap;
 
+  function writeFailureReason(status) {
+    return ({ 400: '提交内容无效，请核对记录', 401: '登录已失效，请重新登录',
+      403: '当前账号无权保存这些修改，请联系管理员核对权限',
+      409: '记录与服务器版本冲突，请保留草稿并核对', 413: '提交内容过大，请减少本次修改数量' })[status] ||
+      (status ? '服务器暂时无法保存，请稍后重试' : '网络连接失败，请检查连接后重试');
+  }
+  function syncFailureMessage() {
+    var details = Object.keys(failedWrites).map(function (url) {
+      var failure = failedWrites[url];
+      var label = url.indexOf('/api/records') !== -1 ? '验货记录' : url.indexOf('/api/users') !== -1 ? '账号资料' :
+        url.indexOf('/api/partners') !== -1 ? '供应商与客户资料' : url.indexOf('/api/defects') !== -1 ? '不良描述库' : '修改';
+      return label + (failure.status ? '（HTTP ' + failure.status + '）' : '') + '：' + (failure.error || '保存未确认，请保留页面后核对');
+    });
+    var hasRecords = Object.keys(failedWrites).some(function (url) { return url.indexOf('/api/records') !== -1; });
+    var nextStep = hasRecords
+      ? (currentVolatileDraft() ? '本地草稿备份不可用，请保留此页面。' : '请保留页面，重试验货记录同步。')
+      : '请回到对应资料核对并重新保存。';
+    return '服务器尚未保存部分修改。' + details.join('；') + '。' + nextStep;
+  }
+  function retryRecords(auth) {
+    if (!auth || window.__QC_AUTH !== auth || recordRetryAuth === auth) return Promise.resolve(false);
+    recordRetryAuth = auth;
+    notice('正在重试同步，请稍候…', true, true);
+    return Promise.resolve().then(function () {
+      return window.__QC_AUTH === auth ? window.__QC_SYNC_NOW() : false;
+    }).then(function (ok) {
+      if (recordRetryAuth === auth) recordRetryAuth = null;
+      if (window.__QC_AUTH !== auth) return false;
+      if (ok && !Object.keys(failedWrites).length) {
+        // Only the record acknowledgement may clear the draft; this is feedback only.
+        if (typeof window.showToast === 'function') window.showToast('验货记录已同步到服务器', 'success');
+      } else notice(Object.keys(failedWrites).length ? syncFailureMessage() : window.__QC_SYNC_NOTICE, true, true);
+      return ok;
+    }, function () {
+      if (recordRetryAuth === auth) recordRetryAuth = null;
+      if (window.__QC_AUTH === auth) notice('重试同步未完成，请保留页面和草稿后再次重试。', true);
+      return false;
+    });
+  }
+
   /* ── 写穿透：把本地写入推回后端 ── */
   function post(url, body, confirmResponse) {
     if (window.__QC_MAINTENANCE && window.__QC_MAINTENANCE.blocked) return Promise.resolve(false);
     function completed(ok, status, error) {
+      if (!ok) error = error || writeFailureReason(status);
       window.__QC_LAST_SYNC = { url: url, ok: ok, status: status, error: error, time: new Date().toISOString() };
       if (ok) {
         delete failedWrites[url];
         if (url.indexOf('/api/records') !== -1) { delete failedWrites[apiUrl('/api/records')]; delete failedWrites[apiUrl('/api/records/replace')]; }
-      } else failedWrites[url] = true;
-      if (Object.keys(failedWrites).length) notice('服务器尚未保存部分修改。请保留此页面，检查连接和权限后重新保存；验货记录可重试同步。' +
-        (currentVolatileDraft() ? ' 本地草稿备份不可用，请勿关闭或刷新。' : ''), true);
+      } else failedWrites[url] = { status: status, error: error };
+      if (Object.keys(failedWrites).length) notice(syncFailureMessage(), true);
       else if (currentVolatileDraft()) notice('验货记录正在确认同步，本地草稿备份不可用，请保留此页面。', true);
       else notice('服务器已保存修改', false);
       return ok;
     }
     if (!window.__QC_AUTH || window.__QC_BACKEND_OK !== true) return Promise.resolve(completed(false, 401));
-    notice(currentVolatileDraft() ? '正在同步服务器，本地草稿备份不可用，请保留此页面。' : '修改已在本地暂存，正在同步服务器…', !!currentVolatileDraft());
+    notice(currentVolatileDraft() ? '正在同步服务器，本地草稿备份不可用，请保留此页面。' : '修改已在本地暂存，正在同步服务器…', !!currentVolatileDraft() || recordRetryAuth === window.__QC_AUTH, !currentVolatileDraft());
     var requestAuth = window.__QC_AUTH;
-    try {
-      return fetch(url, { method: 'POST', credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-QC-CSRF': window.__QC_AUTH.csrfToken }, body: JSON.stringify(body)
+    var expired = false;
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    // Bound the entire request, including response parsing, so a stalled request cannot block every later retry.
+    return new Promise(function (resolve) {
+      var timer = setTimeout(function () {
+        expired = true;
+        if (controller) controller.abort();
+        resolve(window.__QC_AUTH === requestAuth ? completed(false, 0, '请求超过30秒未完成，请检查连接后重试') : false);
+      }, 30000);
+      function current() { return !expired && window.__QC_AUTH === requestAuth; }
+      function finish(value) { clearTimeout(timer); resolve(value); }
+      Promise.resolve().then(function () {
+        if (!current()) return null;
+        return fetch(url, { method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-QC-CSRF': requestAuth.csrfToken }, body: JSON.stringify(body),
+          signal: controller ? controller.signal : undefined
+        });
       }).then(function (r) {
+        if (!current()) return false;
         if (r.headers && r.headers.get('X-QC-Maintenance') === '1' && window.__QC_MAINTENANCE) window.__QC_MAINTENANCE.activate();
-        if (window.__QC_AUTH !== requestAuth) return false;
-        if (r.status === 401) clearAuth('登录已失效，请重新登录；未同步修改仍保留在本地');
-        if (r.ok && confirmResponse) {
+        if (r.status === 401) {
+          clearAuth('登录已失效，请重新登录；未同步修改仍保留在本地');
+          return completed(false, 401);
+        }
+        if (!r.ok) {
+          var reason = Promise.resolve().then(function () { return typeof r.json === 'function' ? r.json() : null; });
+          return reason.catch(function () { return null; }).then(function (data) {
+            if (!current()) return false;
+            var error = data && typeof data.error === 'string' ? data.error.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 300) : '';
+            return completed(false, r.status, error || writeFailureReason(r.status));
+          });
+        }
+        if (confirmResponse) {
           if (typeof r.json !== 'function') return completed(false, r.status, '服务器未返回逐条保存确认');
           return r.json().then(function (data) {
-            if (window.__QC_AUTH !== requestAuth) return false;
+            if (!current()) return false;
             var confirmed = confirmResponse(data);
             return completed(confirmed, r.status, confirmed ? undefined : '服务器未确认全部修改，草稿已保留');
           });
         }
-        return completed(r.ok, r.status);
-      }).catch(function () { return window.__QC_AUTH === requestAuth ? completed(false, 0, '网络连接失败') : false; });
-    } catch (_) { return Promise.resolve(completed(false, 0, '网络连接失败')); }
+        return completed(true, r.status);
+      }).catch(function () { return current() ? completed(false, 0, '网络连接失败') : false; }).then(finish);
+    });
   }
   window.__QC_SAVE_USERS = function (users) {
     return pushUsers(users).then(function (ok) {

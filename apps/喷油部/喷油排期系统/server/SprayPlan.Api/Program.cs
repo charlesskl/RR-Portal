@@ -78,6 +78,9 @@ using (var scope = app.Services.CreateScope())
     await OrderImportReceiptSchema.Ensure(scope.ServiceProvider.GetRequiredService<AppDbContext>());
 
 using (var scope = app.Services.CreateScope())
+    await ContractLineSchema.Ensure(scope.ServiceProvider.GetRequiredService<AppDbContext>());
+
+using (var scope = app.Services.CreateScope())
     await ProductFactorySchema.Ensure(scope.ServiceProvider.GetRequiredService<AppDbContext>());
 
 using (var scope = app.Services.CreateScope())

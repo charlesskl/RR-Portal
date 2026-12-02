@@ -115,7 +115,7 @@ public static class PdfTableExtractor
         {
             foreach (var w in pageWords)
             {
-                if (HeaderTexts[i].Any(alias => w.Text.Replace(" ", "").Equals(alias, StringComparison.OrdinalIgnoreCase)))
+                if (HeaderTexts[i].Any(alias => w.Text.Replace(" ", "").Replace("（", "(").Replace("）", ")").Equals(alias, StringComparison.OrdinalIgnoreCase)))
                     candidates.Add((i, w));
             }
         }
@@ -166,7 +166,7 @@ public static class PdfTableExtractor
         if (w.Top >= geo.HeaderTop) return false;
         // 假设：表尾（TOTAL/备注）行本身不含数据行；
         // `<=` 故意把与 FooterTop 同 Y 的行排除——TOTAL 行自身不应计入表体。
-        if (geo.FooterTop > 0 && w.Top <= geo.FooterTop) return false;
+        if (geo.FooterTop > 0 && w.Top <= geo.FooterTop + RowClusterTol) return false;
         return true;
     }
 
@@ -212,54 +212,7 @@ public static class PdfTableExtractor
     // ─────────────────────────────────────────────────────────────────────────
     public static List<RawLine> ExtractRows(IReadOnlyList<PdfWord> words)
     {
-        var result = new List<RawLine>();
-
-        foreach (var pageNo in words.Select(w => w.Page).Distinct().OrderBy(x => x))
-        {
-            var pageWords = words.Where(w => w.Page == pageNo).ToList();
-            var geo = BuildGeometry(pageWords);
-            if (geo == null) continue;
-
-            // 表体词
-            var body = pageWords.Where(w => InBody(w, geo)).ToList();
-
-            // 1) 找锚点：数量列里能解析成整数的词。
-            var anchors = body
-                .Where(w => geo.ColumnOf(w.CenterX) == geo.IdxQty && ParseQty(w.Text) is not null)
-                .OrderByDescending(w => w.Top) // Y 大→小 = 页面上→下
-                .ToList();
-            if (anchors.Count == 0) continue;
-
-            // 2) 为每个锚点算 Y 区间（上界 hiTop / 下界 loTop，均按 Top 值）。
-            //    相邻锚点用中点切分；首锚向上延伸到表头，末锚向下延伸到表尾。
-            for (int i = 0; i < anchors.Count; i++)
-            {
-                var anchor = anchors[i];
-
-                double hiTop = (i == 0)
-                    ? geo.HeaderTop
-                    : (anchors[i - 1].Top + anchor.Top) / 2.0;
-
-                double loTop = (i == anchors.Count - 1)
-                    ? (geo.FooterTop > 0 ? geo.FooterTop : double.MinValue)
-                    : (anchor.Top + anchors[i + 1].Top) / 2.0;
-
-                // 3) 物料名称列在该 Y 区间内的词，按视觉行还原顺序后拼接。
-                var nameWords = OrderCellWords(body
-                    .Where(w => geo.ColumnOf(w.CenterX) == geo.IdxItemName
-                                && w.Top <= hiTop && w.Top > loTop));
-
-                var itemRaw = string.Concat(nameWords.Select(w => w.Text)).Trim();
-                var qty = ParseQty(anchor.Text)!.Value;
-                var priceWords = OrderCellWords(body.Where(w => geo.ColumnOf(w.CenterX) == geo.IdxUnitPrice
-                    && w.Top <= hiTop && w.Top > loTop));
-                var unitPrice = ParsePrice(string.Concat(priceWords.Select(w => w.Text)));
-
-                result.Add(new RawLine(itemRaw, qty, unitPrice));
-            }
-        }
-
-        return result;
+        return ExtractProductRows(words).Select(r => new RawLine(r.ItemRaw, r.Qty, r.UnitPrice, r.ContractLines)).ToList();
     }
 
     /// <summary>
@@ -280,6 +233,11 @@ public static class PdfTableExtractor
             var anchors = body
                 .Where(w => geo.ColumnOf(w.CenterX) == geo.IdxQty && ParseQty(w.Text) is not null)
                 .OrderByDescending(w => w.Top).ToList();
+            // 空数量的明细也有单价；补成独立锚点，避免并入相邻物料。
+            foreach (var priceWord in body.Where(w => geo.ColumnOf(w.CenterX) == geo.IdxUnitPrice
+                         && decimal.TryParse(w.Text.Replace(",", ""), out _)))
+                if (!anchors.Any(a => Math.Abs(a.Top - priceWord.Top) <= RowClusterTol)) anchors.Add(priceWord);
+            anchors = anchors.OrderByDescending(w => w.Top).ToList();
             for (var i = 0; i < anchors.Count; i++)
             {
                 var anchor = anchors[i];
@@ -299,8 +257,13 @@ public static class PdfTableExtractor
                 var name = string.Concat(Cell(geo.IdxItemName).Select(w => w.Text)).Trim();
                 if (currentProductNo.Length == 0 || name.Length == 0) continue;
                 var price = ParsePrice(string.Concat(Cell(geo.IdxUnitPrice).Select(w => w.Text)));
-                result.Add(new ProductRawLine(currentProductNo, currentIsMa, name,
-                    ParseQty(anchor.Text)!.Value, price));
+                string Text(int column) => string.Join(" ", Cell(column).Select(w => w.Text)).Trim();
+                decimal? Number(int column) => decimal.TryParse(Text(column).Replace(",", ""),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : null;
+                var quantity = ParseQty(string.Concat(Cell(geo.IdxQty).Select(w => w.Text)));
+                var detail = new ContractLine(currentProductNo, name, Text(2), Text(3), Number(4), Number(5),
+                    quantity, Cell(7).Count == 0 ? null : price, Number(8), Text(9));
+                result.Add(new ProductRawLine(currentProductNo, currentIsMa, name, quantity ?? 0, price, [detail]));
             }
         }
         return result;
@@ -353,8 +316,8 @@ public static class PdfTableExtractor
         var orderNoLabel = page1.FirstOrDefault(w => w.Text.Contains("订单编号"));
         if (orderNoLabel != null)
         {
-            var inline = Regex.Match(orderNoLabel.Text, @"\d{6,}");
-            if (inline.Success) externalOrderNo = inline.Value;
+            var inline = Regex.Match(orderNoLabel.Text, @"订单编号\s*[:：]\s*(\S+)");
+            if (inline.Success) externalOrderNo = inline.Groups[1].Value;
             else if (RightOf(orderNoLabel) is PdfWord onv) externalOrderNo = onv.Text.Trim();
         }
 

@@ -1,3 +1,5 @@
+using SprayPlan.Api.Services;
+
 namespace SprayPlan.Api.Features.Orders;
 
 // PDF 订单导入相关 DTO（集成层）。日期统一用 string 传，格式 yyyy-MM-dd，入库时解析成 DateTime。
@@ -7,7 +9,7 @@ namespace SprayPlan.Api.Features.Orders;
 public record ImportDraftHead(string ExternalOrderNo, string OrderDate, string? DeliveryDate, string ProductNo, bool IsMa);
 
 // 草稿明细行：PDF 原始子件名 + 合计数量 + 合并行数 + 匹配到的产品库子件名（null=未命中/红）。
-public record ImportDraftLine(string PdfItemName, int TotalQty, int MergedRows, string? MatchedItemName, double UnitPrice, double? ExistingUnitCost);
+public record ImportDraftLine(string PdfItemName, int TotalQty, int MergedRows, string? MatchedItemName, double UnitPrice, double? ExistingUnitCost, List<ContractLine>? ContractLines = null);
 
 // import-pdf 返回的完整草稿：抬头 + 是否找到产品库 + 产品 id + 行 + PDF token + 该货号可选子件名（红行手工选用）。
 public record ImportDraft(ImportDraftHead Head, bool ProductFound, int? ProductId, List<ImportDraftLine> Lines, string PdfToken, List<string> AvailableItems,
@@ -15,7 +17,7 @@ public record ImportDraft(ImportDraftHead Head, bool ProductFound, int? ProductI
 public record ImportProductDraft(string ProductNo, bool IsMa, bool ProductFound, List<ImportDraftLine> Lines, List<string> AvailableItems);
 
 // import-confirm 入参里的确认行：已匹配子件名 + 合计数量（该子件每个部位都填此数）。
-public record ImportConfirmLine(string MatchedItemName, int TotalQty, double UnitPrice = 0, bool CreatePart = false);
+public record ImportConfirmLine(string MatchedItemName, int TotalQty, double UnitPrice = 0, bool CreatePart = false, List<ContractLine>? ContractLines = null);
 
 // import-confirm 入参：抬头 + token + 是否作为待补产品（货号找不到时 true）+ 确认行。
 public record ImportConfirmRequest(ImportDraftHead Head, string PdfToken, bool AsPendingProduct, bool SavePricing, List<ImportConfirmLine> Lines,

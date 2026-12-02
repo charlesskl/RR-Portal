@@ -136,6 +136,7 @@ model OrderImportReceipt {
 }
 
 model OrderPartQty {
+  contractDetails String @default("[]") // 原始合同逐行快照
   id           Int    @id @default(autoincrement())
   orderId      Int
   partName     String // 部位快照名

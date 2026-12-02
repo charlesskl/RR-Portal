@@ -16,9 +16,10 @@ public class ImportFactoryTests : IAsyncLifetime
     {
         public string Header = "华登";
         public bool Multi;
+        public string? Fixture;
         public List<PdfWord> Read(string token)
         {
-            var file = Multi ? "words_xingxin_purchase_price_change.json" : "words_11494_p1.json";
+            var file = Fixture ?? (Multi ? "words_xingxin_purchase_price_change.json" : "words_11494_p1.json");
             var words = JsonSerializer.Deserialize<List<PdfWord>>(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", file)), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
             words.RemoveAll(w => w.Text.Contains("华登") || w.Text.Contains("兴信"));
             words.Add(new(1, Header + "委托加工合同", 10, 200, 1000, 1010));
@@ -176,4 +177,68 @@ public class ImportFactoryTests : IAsyncLifetime
         (await x.PostAsJsonAsync("/api/orders/import-confirm", Single(source: null))).EnsureSuccessStatusCode();
         await factory.WithDbAsync(async db => { var receipt = await db.OrderImportReceipts.SingleAsync(); Assert.Null(receipt.SourceFactoryId); Assert.Equal(20, receipt.AcceptedQty); });
     }
+    [Fact]
+    public async Task Contract36_UploadConfirmReadbackAndDuplicateMerge_PreserveEverySourceColumn()
+    {
+        reader.Fixture = "words_contract36.json";
+        var draftJson = await Upload(x);
+        var draft = JsonSerializer.Deserialize<ImportDraft>(draftJson.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+        Assert.Equal("JC120", draft.Head.ProductNo);
+        Assert.Equal(24, draft.Lines.Count);
+        var lines = draft.Lines.Select(l => new ImportConfirmLine(l.MatchedItemName!, l.TotalQty, l.UnitPrice, ContractLines: l.ContractLines)).ToList();
+        var req = new ImportConfirmRequest(draft.Head with { OrderDate = "2026-11-02", DeliveryDate = "2026-11-16" },
+            draft.PdfToken, false, true, lines, "HUADENG", "XINGXIN");
+        var response = await x.PostAsJsonAsync("/api/orders/import-confirm", req); Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var detail = await x.GetFromJsonAsync<OrderDetail>($"/api/orders/{id}");
+        Assert.Equal(24, detail!.PartQtys.Count);
+        Assert.Equal(lines[0].ContractLines, detail.PartQtys[0].ContractLines);
+        Assert.Null(detail.PartQtys.Single(p => p.PartName == "JC斯库普斯R5").ContractLines[0].Quantity);
+        var before = ContractLineSnapshot.Write(detail.PartQtys[0].ContractLines);
+        (await x.PatchAsJsonAsync($"/api/orders/{id}", new { partQtys = new[] { new { id = detail.PartQtys[0].Id, qty = 12000 } } })).EnsureSuccessStatusCode();
+        await factory.WithDbAsync(async db => {
+            Assert.Equal(before, (await db.OrderPartQtys.SingleAsync(p => p.Id == detail.PartQtys[0].Id)).ContractDetails);
+            Assert.Empty(await db.ProductionPlans.ToListAsync()); Assert.Empty(await db.InventoryMoves.ToListAsync());
+        });
+        (await x.PostAsJsonAsync("/api/orders/import-confirm", req)).EnsureSuccessStatusCode();
+        var merged = await x.GetFromJsonAsync<OrderDetail>($"/api/orders/{id}");
+        Assert.Equal(24, merged!.PartQtys.Count);
+        Assert.Equal(22000, merged.PartQtys[0].Qty);
+        Assert.Equal(2, merged.PartQtys[0].ContractLines.Count);
+        Assert.Equal(lines[0].ContractLines![0], merged.PartQtys[0].ContractLines[1]);
+        Assert.Equal(HttpStatusCode.NotFound, (await h.GetAsync($"/api/orders/{id}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task MultiProductAndContinueParse_KeepContractSnapshots()
+    {
+        var snapshot = new ContractLine("11494", "头", "ABS", "红", 11, 1, 10, .12, 1.2m, "UV打印");
+        var req = new ImportConfirmMultiRequest(new("META-MULTI", "2026-11-02", null, "11494", false), "fixture.pdf", false,
+            [new("11494", false, [new("头", 10, ContractLines: [snapshot])]),
+             new("995159", false, [new("头", 20, ContractLines: [snapshot with { ProductNo = "995159", Quantity = 20 }])])]);
+        var response = await x.PostAsJsonAsync("/api/orders/import-confirm-multi", req); response.EnsureSuccessStatusCode();
+        var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var detail = await x.GetFromJsonAsync<OrderDetail>($"/api/orders/{id}");
+        Assert.Equal(new[] { "11494", "995159" }, detail!.PartQtys.Select(p => p.ContractLines[0].ProductNo));
+        var draft = await Upload(x);
+        var pending = await x.PostAsJsonAsync("/api/orders/import-confirm", Single(pending: true, token: draft.GetProperty("pdfToken").GetString()!));
+        pending.EnsureSuccessStatusCode();
+        var pendingId = (await pending.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+        var productId = draft.GetProperty("productId").GetInt32();
+        (await x.PostAsJsonAsync($"/api/orders/{pendingId}/continue-parse", new { productId })).EnsureSuccessStatusCode();
+        var completed = await x.GetFromJsonAsync<OrderDetail>($"/api/orders/{pendingId}");
+        Assert.All(completed!.PartQtys, p => Assert.NotEmpty(p.ContractLines));
+    }
+
+    [Fact]
+    public async Task ExistingContractSchemaUpgrade_IsIdempotentAndPreservesQuantities()
+    {
+        (await x.PostAsJsonAsync("/api/orders/import-confirm", Single())).EnsureSuccessStatusCode();
+        await factory.WithDbAsync(async db => {
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE order_part_qtys DROP COLUMN contractDetails");
+            await ContractLineSchema.Ensure(db); await ContractLineSchema.Ensure(db);
+            var part = await db.OrderPartQtys.SingleAsync(); Assert.Equal(20, part.Qty); Assert.Equal("[]", part.ContractDetails);
+        });
+    }
+
 }

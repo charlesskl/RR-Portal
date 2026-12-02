@@ -147,7 +147,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 o.Status, o.IsMA, o.IsUrgent, o.Remark, o.CreatedBy,
                 o.Product == null ? null : new OrderProductDto(o.Product.Id, o.Product.ProductNo,
                     o.Product.Parts.OrderBy(p => p.PartOrder).Select(p => new OrderProductPartDto(p.Id, p.PartName, p.Craft, p.PartGroupId, p.UnitCost, p.LaborPrice, p.PaintCost, p.QuotedPrice, p.DailyCapacity)).ToList()),
-                o.PartQtys.OrderBy(q => q.PartOrder).Select(q => new OrderPartQtyDto(q.Id, q.PartName, q.SourcePartId, q.Qty, q.PartOrder)).ToList(),
+                o.PartQtys.OrderBy(q => q.PartOrder).Select(q => new OrderPartQtyDto(q.Id, q.PartName, q.SourcePartId, q.Qty, q.PartOrder, q.ContractDetails)).ToList(),
                 // 部位需求可独立更正；历史计划、实绩与库存保留。
                 o.Status != "archived" && !o.PendingProduct, null, null, null))
             .FirstOrDefaultAsync();
@@ -509,7 +509,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         {
             var ocr = OcrOrderParser.Extract(words);
             productRows = ocr.Rows;
-            rows = productRows.Select(row => new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice)).ToList();
+            rows = productRows.Select(row => new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice, row.ContractLines)).ToList();
             pdfHead = ocr.Head;
         }
         if (productRows.Count == 0)
@@ -522,13 +522,13 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 var groupProduct = await db.Products.Include(p => p.Parts)
                     .FirstOrDefaultAsync(p => p.ProductNo == group.Key && p.Status != "archived");
                 var groupDraftLines = PdfImportParse.BuildDraftLines(group.Select(row =>
-                    new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice)));
+                    new PdfImportParse.RawLine(row.ItemRaw, row.Qty, row.UnitPrice, row.ContractLines)));
                 var parts = groupProduct?.Parts.Select(part => part.PartName).Distinct().ToList() ?? [];
                 var groupMatched = PdfImportParse.MatchItems(groupDraftLines, parts);
                 drafts.Add(new ImportProductDraft(group.Key, group.Any(row => row.IsMa), groupProduct is not null,
                     groupMatched.Select(line => new ImportDraftLine(line.PdfItemName, line.TotalQty, line.MergedRows,
                         groupProduct is null ? PdfImportParse.NormalizeItemName(line.PdfItemName) : line.MatchedItemName, line.UnitPrice,
-                        groupProduct?.Parts.FirstOrDefault(part => part.PartName.Trim() == line.MatchedItemName?.Trim())?.UnitCost)).ToList(),
+                        groupProduct?.Parts.FirstOrDefault(part => part.PartName.Trim() == line.MatchedItemName?.Trim())?.UnitCost, line.ContractLines)).ToList(),
                     parts));
             }
             var first = drafts[0];
@@ -558,7 +558,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         {
             var newLines = draftLines.Select(line => new ImportDraftLine(
                 line.PdfItemName, line.TotalQty, line.MergedRows, line.NormalizedName,
-                line.UnitPrice, ExistingUnitCost: null)).ToList();
+                line.UnitPrice, ExistingUnitCost: null, ContractLines: line.ContractLines)).ToList();
             return Ok(new ImportDraft(head, ProductFound: false, ProductId: null, Lines: newLines, PdfToken: token, AvailableItems: new(),
                 SourceFactoryId: sourceFactory, TargetFactoryId: db.CurrentFactoryId));
         }
@@ -567,7 +567,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         var availableParts = product.Parts.Select(p => p.PartName).Distinct().ToList();
         var matched = PdfImportParse.MatchItems(draftLines, availableParts);
         var lines = matched.Select(m => new ImportDraftLine(m.PdfItemName, m.TotalQty, m.MergedRows, m.MatchedItemName,
-            m.UnitPrice, product.Parts.FirstOrDefault(part => part.PartName.Trim() == m.MatchedItemName?.Trim())?.UnitCost)).ToList();
+            m.UnitPrice, product.Parts.FirstOrDefault(part => part.PartName.Trim() == m.MatchedItemName?.Trim())?.UnitCost, m.ContractLines)).ToList();
         // 该货号下全部子件名，供前端红行下拉手工选。
         var availableItems = availableParts;
         return Ok(new ImportDraft(head, ProductFound: true, ProductId: product.Id, Lines: lines, PdfToken: token, AvailableItems: availableItems,
@@ -659,7 +659,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 order.PartQtys.Add(new OrderPartQty
                 {
                     PartName = $"{number} · {part.PartName}", SourcePartId = part.Id,
-                    Qty = line.TotalQty, PartOrder = partOrder++,
+                    Qty = line.TotalQty, PartOrder = partOrder++, ContractDetails = ContractLineSnapshot.Write(line.ContractLines),
                 });
             }
         }
@@ -816,7 +816,12 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
             var match = existing.PartQtys.FirstOrDefault(q => qty.SourcePartId.HasValue
                 ? q.SourcePartId == qty.SourcePartId
                 : q.SourcePartId == null && q.PartName == qty.PartName);
-            if (match is not null) match.Qty = checked(match.Qty + qty.Qty);
+            if (match is not null)
+            {
+                match.Qty = checked(match.Qty + qty.Qty);
+                match.ContractDetails = ContractLineSnapshot.Write(ContractLineSnapshot.Read(match.ContractDetails)
+                    .Concat(ContractLineSnapshot.Read(qty.ContractDetails)));
+            }
             else
             {
                 qty.PartOrder = nextOrder++;
@@ -868,7 +873,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
         // 命中行（MatchedItemName != null）建明细；用 ImportConfirmLine 复用 BuildLines。
         var confirmLines = matched
             .Where(m => m.MatchedItemName != null)
-            .Select(m => new ImportConfirmLine(m.MatchedItemName!, m.TotalQty))
+            .Select(m => new ImportConfirmLine(m.MatchedItemName!, m.TotalQty, m.UnitPrice, ContractLines: m.ContractLines))
             .ToList();
 
         order.ProductId = product.Id;
@@ -906,6 +911,7 @@ public class OrdersController(AppDbContext db, PdfStorage pdf, IOrderDocumentRea
                 SourcePartId = matchedPart.Id,
                 Qty = cl.TotalQty,
                 PartOrder = partOrder++,
+                ContractDetails = ContractLineSnapshot.Write(cl.ContractLines),
             });
         }
         return partQtys;

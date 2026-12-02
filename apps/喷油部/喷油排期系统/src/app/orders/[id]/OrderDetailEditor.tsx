@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { STATUS_META } from "@/lib/orderStatus";
@@ -7,7 +7,9 @@ import { invalidateClientCache } from "@/lib/clientCache";
 import { apiFetch } from "@/lib/apiFetch";
 import OrderImportHistory, { type ImportReceipt } from "./OrderImportHistory";
 
-type PartQtyDto = { id: number; partName: string; sourcePartId: number | null; qty: number; partOrder: number };
+import { ContractCells, contractHeaders, type ContractLine } from "@/components/orders/ContractDetailsTable";
+
+type PartQtyDto = { id: number; partName: string; sourcePartId: number | null; qty: number; partOrder: number; contractLines?: ContractLine[] };
 type ProductPartDto = { id: number; partName: string; craft: string; partGroupId: number; unitCost: number; laborPrice: number; paintCost: number; quotedPrice: number; dailyCapacity: number };
 type OrderProductDto = { id: number; productNo: string; parts: ProductPartDto[] };
 type ProductionLineDto = { id: number; name: string; craftType: string; isActive: boolean };
@@ -204,7 +206,19 @@ export default function OrderDetailEditor({ order: initialOrder, lines, isAdmin,
     <p className="text-xs text-text-secondary mb-2">{order.qtyEditable && canEdit
       ? "各部位数量可单独修改，其他部位不变。保存后更新统计和状态；勾选自动调整时同步补排或减排，历史实绩和库存保留。"
       : "当前订单或账号不允许修改部位数量。"}</p>
-    <div className="bg-white rounded-card border border-app-border overflow-hidden mb-3"><table className="w-full text-sm"><thead className="bg-[#f0fdf4] text-[#047857] text-xs"><tr><th className="px-4 py-2 text-left">部位</th><th className="px-4 py-2 text-right">数量</th></tr></thead><tbody>{order.partQtys.map((q, index) => <tr key={q.id} className={index % 2 ? "bg-[#fafdfb]" : ""}><td className="px-4 py-2">{q.partName}</td><td className="px-4 py-2 text-right">{order.qtyEditable && canEdit ? <input aria-label={`${q.partName} 数量`} disabled={busy} type="number" min="0" max="2147483647" step="1" className="w-32 border border-app-border rounded-btn px-2 py-1 text-right" value={Number.isNaN(qtys[q.id]) ? "" : (qtys[q.id] ?? q.qty)} onChange={e => { setQtys(current => ({ ...current, [q.id]: e.target.value === "" ? NaN : e.target.valueAsNumber })); setSuccess(""); }} /> : (qtys[q.id] ?? q.qty).toLocaleString("zh-CN")}</td></tr>)}</tbody></table></div>
+    <div className="bg-white rounded-card border border-app-border overflow-x-auto mb-3"><table className="w-full text-sm" aria-label="订单部位明细">
+      <thead className="bg-[#f0fdf4] text-[#047857] text-xs"><tr>{(order.partQtys.some(q => q.contractLines?.length) ? [...contractHeaders, "当前需求数量"] : ["部位", "数量"]).map(h => <th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr></thead>
+      <tbody>{order.partQtys.map((q, index) => {
+        const detailed = order.partQtys.some(p => p.contractLines?.length);
+        const lines = q.contractLines?.length ? q.contractLines : [{ productNo: order.product?.productNo ?? "", materialName: q.partName }];
+        const quantity = order.qtyEditable && canEdit ? <input aria-label={`${q.partName} 数量`} disabled={busy} type="number" min="0" max="2147483647" step="1" className="w-32 border border-app-border rounded-btn px-2 py-1 text-right" value={Number.isNaN(qtys[q.id]) ? "" : (qtys[q.id] ?? q.qty)} onChange={e => { setQtys(current => ({ ...current, [q.id]: e.target.value === "" ? NaN : e.target.valueAsNumber })); setSuccess(""); }} /> : (qtys[q.id] ?? q.qty).toLocaleString("zh-CN");
+        return <Fragment key={q.id}>{(detailed ? lines : [null]).map((line, li) => <tr key={li} className={index % 2 ? "bg-[#fafdfb]" : ""}>
+          {line ? <ContractCells line={line} /> : <td className="px-4 py-2">{q.partName}</td>}
+          {li === 0 && <td rowSpan={lines.length} className="px-4 py-2 text-right border-b border-app-border-light">{quantity}{detailed && <p className="text-xs text-text-secondary mt-1">{q.partName}</p>}</td>}
+        </tr>)}</Fragment>;
+      })}</tbody>
+    </table></div>
+    {order.partQtys.some(q => q.contractLines?.length) && <p className="text-xs text-text-secondary mb-3">合同数量、重量、单价、金额等为导入原始明细；右侧当前需求数量可按部位调整，不改写原合同。历史订单未识别的字段显示“—”。</p>}
     <div className="text-right text-sm mb-4">订单总数 <b className="text-mint-700">{Math.max(0, ...Array.from(demandByPart.values())).toLocaleString("zh-CN")}</b></div>
     <OrderImportHistory receipts={order.importReceipts} />
     {canEdit && order.qtyEditable && <label className="flex items-center gap-2 text-sm text-text mb-3">

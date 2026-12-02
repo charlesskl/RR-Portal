@@ -2,10 +2,13 @@ import { test, expect } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { SignJWT } from "jose";
 
-type Line = { matchedItemName: string; totalQty: number };
+import type { ContractLine } from "../../src/components/orders/ContractDetailsTable";
+type Line = { matchedItemName: string; totalQty: number; contractLines?: ContractLine[] };
 type Payload = { head: { productNo: string }; sourceFactoryId: string | null; targetFactoryId: string; lines?: Line[]; products?: { productNo: string; lines: Line[] }[] };
+let detailed = false;
+const snapshot = { productNo: "JC120", materialName: "JC阿克西R11", materialSpec: "ABS 558I", color: "透明浅粉", unitWeightG: 11, totalWeightKg: 110, quantity: 10000, unitPrice: .12, amount: 1200, remark: "UV打印" };
 let api: Server, multi = false, fail = false, bodies: Payload[] = [], receipts: object[] = [];
-const line = (name: string, qty: number) => ({ pdfItemName: name, totalQty: qty, mergedRows: 1, matchedItemName: name, unitPrice: 1, existingUnitCost: 1 });
+const line = (name: string, qty: number) => ({ pdfItemName: name, totalQty: qty, mergedRows: 1, matchedItemName: name, unitPrice: 1, existingUnitCost: 1, contractLines: detailed ? [snapshot, { ...snapshot, color: "白色", quantity: null, amount: 0 }] : undefined });
 test.beforeAll(async () => {
   api = createServer(async (request, response) => {
     let text = ""; for await (const chunk of request) text += chunk;
@@ -31,7 +34,7 @@ test.beforeAll(async () => {
     if (url.pathname === "/api/orders/1") return response.end(JSON.stringify({
       id: 1, externalOrderNo: "CROSS", productId: 1, orderDate: "2026-11-17T00:00:00Z", deliveryDate: "2026-12-01T00:00:00Z", status: "draft", isMA: false, isUrgent: false, remark: null, createdBy: "admin", qtyEditable: true,
       product: { id: 1, productNo: "11494", parts: ["头", "脚"].map((name, i) => ({ id: i + 1, partName: name, craft: "移印", partGroupId: i + 1, unitCost: 1, laborPrice: 1, paintCost: 0, quotedPrice: 1, dailyCapacity: 1000 })) },
-      partQtys: [{ id: 1, partName: "头", sourcePartId: 1, qty: 20, partOrder: 0 }], scheduleBalances: [], importReceipts: receipts,
+      partQtys: [{ id: 1, partName: "头", sourcePartId: 1, qty: 20, partOrder: 0, contractLines: detailed ? bodies[0]?.lines?.[0]?.contractLines ?? [snapshot] : undefined }], scheduleBalances: [], importReceipts: receipts,
     }));
     return response.end(url.pathname === "/api/auth/session" ? "{}" : "[]");
   });
@@ -39,7 +42,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await new Promise<void>(resolve => api.close(() => resolve())); });
 test.beforeEach(async ({ context }) => {
-  multi = false; fail = false; bodies = []; receipts = [];
+  multi = false; fail = false; detailed = false; bodies = []; receipts = [];
   const token = await new SignJWT({ userId: "1", username: "admin", factoryId: "ALL", "http://schemas.microsoft.com/ws/2008/06/identity/claims/role": "admin" })
     .setProtectedHeader({ alg: "HS256" }).setIssuer("order-parts-test").setExpirationTime("1h")
     .sign(new TextEncoder().encode("order-parts-test-only-key-32-characters-long"));
@@ -96,4 +99,40 @@ test("非法承接数量不发送，厂区切换冲突时保留数量和来源�
   await expect(page.getByText("当前厂区已切换，请重新上传核对后再导入", { exact: true })).toBeVisible();
   await expect(page.getByLabel("11494 头 本次承接数量")).toHaveValue("20");
   await expect(page.getByLabel("来源厂区", { exact: true })).toHaveValue("HUADENG");
+});
+
+
+test("合同所有字段核对后随单保存，详情区保留不同颜色与空数量行", async ({ page }) => {
+  detailed = true;
+  await upload(page);
+  const raw = page.getByRole("table", { name: "合同原始明细" });
+  await expect(raw.getByRole("columnheader")).toHaveCount(10);
+  await expect(raw).toContainText("ABS 558I");
+  await expect(raw).toContainText("透明浅粉");
+  await expect(raw).toContainText("UV打印");
+  await expect(raw.getByRole("row").nth(2)).toContainText("—");
+  await page.getByLabel("11494 头 本次承接数量").fill("300");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "确认入库", exact: true }).click();
+  await expect(page).toHaveURL(/\/orders$/);
+  expect(bodies[0].lines![0]).toMatchObject({ totalQty: 300, contractLines: [snapshot, { quantity: null, amount: 0 }] });
+  await page.goto("/orders/1");
+  const table = page.getByRole("table", { name: "订单部位明细" });
+  await expect(table.getByRole("columnheader")).toHaveCount(11);
+  await expect(table).toContainText("JC120");
+  await expect(table).toContainText("白色");
+  await expect(table).toContainText("1,200");
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(page.getByLabel("头 数量", { exact: true })).toBeVisible();
+  await page.screenshot({ path: "/private/tmp/sprayplan-contract-details-ui.png", fullPage: true });
+});
+
+test("多款合同确认同样传递原始明细", async ({ page }) => {
+  detailed = true; multi = true;
+  await upload(page);
+  await expect(page.getByRole("table", { name: "合同原始明细" })).toContainText("ABS 558I");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "确认导入一张订单" }).click();
+  await expect(page).toHaveURL(/\/orders$/);
+  expect(bodies[0].products![1].lines[0].contractLines![0]).toEqual(snapshot);
 });

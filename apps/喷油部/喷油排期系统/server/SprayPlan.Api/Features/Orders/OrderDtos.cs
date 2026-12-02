@@ -28,7 +28,11 @@ public record OrderHeadUpdated(int Id, string ExternalOrderNo, string Status, bo
 public record OrderIdStatus(int Id, string Status);
 
 // 详情嵌套
-public record OrderPartQtyDto(int Id, string PartName, int? SourcePartId, int Qty, int PartOrder);
+public record OrderPartQtyDto(int Id, string PartName, int? SourcePartId, int Qty, int PartOrder,
+    [property: System.Text.Json.Serialization.JsonIgnore] string ContractDetails = "[]")
+{
+    public List<ContractLine> ContractLines { get; init; } = ContractLineSnapshot.Read(ContractDetails);
+}
 public record OrderProductPartDto(int Id, string PartName, string Craft, int PartGroupId, double UnitCost, double LaborPrice, double PaintCost, double QuotedPrice, int DailyCapacity = 0);
 public record OrderProductDto(int Id, string ProductNo, List<OrderProductPartDto> Parts);
 // QtyEditable：非作废且已补全产品的订单允许更正需求，写入仍受角色鉴权。

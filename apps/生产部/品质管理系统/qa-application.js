@@ -95,15 +95,6 @@
   function generationDate() {
     return typeof todayStr === 'function' ? todayStr() : _todayStr();
   }
-  function syncGenerationDate(context = session) {
-    if (!context) return false;
-    const date = generationDate();
-    const input = document.getElementById('qa_receivedDate');
-    const changed = input.value !== date;
-    context.generationDate = date;
-    input.value = date;
-    return changed;
-  }
   function singleNameInDescription(data, context = session) {
     if (context?.recordIds || !data || typeof data.productName !== 'string' || !data.productName.trim()) return data;
     const name = data.productName.trim();
@@ -116,7 +107,7 @@
     return { ...data, productName:'', description:numbered };
   }
   function sameEditableValues(left, right) {
-    const normalize = data => ({ ...singleNameInDescription(data), receivedDate:'',
+    const normalize = data => ({ ...singleNameInDescription(data),
       requester:typeof data?.requester === 'string' && data.requester.trim() ? data.requester : session?.defaults?.requester || '',
       supplier:typeof data?.supplier === 'string' ? data.supplier : session?.defaults?.supplier || '',
       deliveryNo:typeof data?.deliveryNo === 'string' ? data.deliveryNo : session?.defaults?.deliveryNo || '' });
@@ -161,10 +152,10 @@
   function applyValues(data) {
     data = singleNameInDescription(data);
     for (const key of ['customer','productName','productNo','department','requester','ageGrade','source','receivedDate','sampleQty','description','reportNo','stage','purpose','language','supplier','deliveryNo']) {
-      if (key !== 'receivedDate' && typeof data[key] === 'string') document.getElementById('qa_' + key).value = data[key];
+      if (typeof data[key] === 'string') document.getElementById('qa_' + key).value = data[key];
     }
     if (typeof data.requester !== 'string' || !data.requester.trim()) document.getElementById('qa_requester').value = session?.defaults?.requester || '';
-    document.getElementById('qa_receivedDate').value = session?.generationDate || generationDate();
+    if (typeof data.receivedDate !== 'string') document.getElementById('qa_receivedDate').value = session?.defaults?.receivedDate || generationDate();
     document.querySelectorAll('[name="qa_standard"],[name="qa_test"]').forEach(el => {
       const list = el.name === 'qa_standard' ? data.standards : data.tests;
       el.checked = Array.isArray(list) && list.includes(el.value);
@@ -258,7 +249,6 @@
   function changedApplication() {
     const context = session;
     if (!context || context.loading || !context.editable || busy) return;
-    syncGenerationDate(context);
     const data = formValues();
     const previous = context.lastModel;
     context.lastModel = data;
@@ -344,7 +334,7 @@
           <div class="qa-form-grid">
             ${field('customer','客户', 'text', 'maxlength="120"')}${field('productName','产品名称', 'text', 'maxlength="180"')}${field('productNo','产品编号', 'text', 'maxlength="100"')}
             ${field('department','申请部门', 'text', 'maxlength="80"')}${field('requester','申请人（默认检验员）', 'text', 'maxlength="80" placeholder="自动带入检验员，可修改"')}${optionField('ageGrade','年龄（选填）',40,'选择或手动填写年龄')}
-            ${field('source','样板来源', 'text', 'maxlength="80"')}${field('receivedDate','到板日期（生成当天）', 'date', 'readonly')}${optionField('sampleQty','样板数量',60,'选择或手动填写数量')}
+            ${field('source','样板来源', 'text', 'maxlength="80"')}${field('receivedDate','到板日期', 'date')}${optionField('sampleQty','样板数量',60,'选择或手动填写数量')}
             <label class="form-group qa-form-wide"><span>样板描述</span><textarea class="form-input" id="qa_description" rows="5" maxlength="2000" placeholder="填写样板状态、测试要求或需要说明的内容"></textarea></label>
             <div class="qa-form-wide qa-source-fields">${field('supplier','供应商（描述栏底部）','text','maxlength="2000"')}${field('deliveryNo','送货单号（描述栏底部）','text','maxlength="4000"')}</div>
             ${field('reportNo','报告编号（可修改）', 'text', 'maxlength="100"')}
@@ -376,7 +366,7 @@
     overlay.querySelector('#qaEditTab').onclick = () => showPanel(false);
     overlay.querySelector('#qaPreviewTab').onclick = () => showPanel(true);
     overlay.querySelector('#qaExport').onclick = exportQAApplicationPDF;
-    overlay.querySelector('#qaSave').onclick = () => { syncGenerationDate(); void flushApplication(session); };
+    overlay.querySelector('#qaSave').onclick = () => { void flushApplication(session); };
     overlay.querySelector('#qaReload').onclick = () => { if (session) void loadApplication(session,session.conflicted); };
     overlay.querySelector('#qaApplicationForm').addEventListener('input',changedApplication);
     overlay.querySelector('#qaApplicationForm').addEventListener('change',changedApplication);
@@ -449,7 +439,7 @@
       // Finish the previous form before another selection can replace its fields.
       if (session) closeQAApplication();
       const overlay = ensureDialog();
-      session = { ...identity,...selection,trigger,generationDate:today,loading:true,loaded:false,version:null,conflicted:false,optionsLoading:true };
+      session = { ...identity,...selection,trigger,loading:true,loaded:false,version:null,conflicted:false,optionsLoading:true };
       previewFit = true;
       document.getElementById('qa_description').maxLength = selection.recordIds ? 24000 : 2000;
       for (const [key, v] of Object.entries(selection.defaults)) document.getElementById('qa_' + key).value = String(v);
@@ -499,8 +489,6 @@
       document.getElementById('qaApplicationForm').hidden = preview;
       document.getElementById('qaApplicationPreview').hidden = !preview;
       if (preview) {
-        const dateChanged = syncGenerationDate();
-        if (dateChanged && session.loaded && session.editable) changedApplication();
         const wrap = document.getElementById('qaPreviewViewport');
         const stage = document.createElement('div');
         stage.className = 'qa-preview-stage';
@@ -621,7 +609,6 @@
       const missing = _rptCheckDeps();
       if (missing.length) throw new Error('PDF 库未加载，请刷新后重试');
       if (!context.loaded) throw new Error('请先读取已保存申请，避免覆盖其他窗口的内容');
-      syncGenerationDate(context);
       if (!value('requester').trim()) { document.getElementById('qa_requester').focus(); throw new Error('请填写实际申请人姓名'); }
       busy = true;
       updateControls(context);

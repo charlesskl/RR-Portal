@@ -3546,15 +3546,12 @@ async function applyGeneratedMainFormats(templateZip: JSZip, generatedZip: JSZip
   templateZip.file('xl/worksheets/sheet2.xml', new XMLSerializer().serializeToString(templateSheetDoc))
 }
 
-/** Run after continuation stacking: every packing list reads one pair of editable, local inputs. */
+/** Run after stacking: the first packing list owns the local container/seal inputs. */
 async function sharePackingShipmentFields(zip: JSZip, form: CustomsExportInput['form']) {
   const path = (await workbookSheetParts(zip)).get('装箱单')
   if (!path) return
   const parser = new DOMParser(), serializer = new XMLSerializer()
   const doc = parser.parseFromString(await zip.file(path)!.async('string'), 'application/xml')
-  const styles = parser.parseFromString(await zip.file('xl/styles.xml')!.async('string'), 'application/xml')
-  const xfs = styleCollection(styles.documentElement as XmlElement, 'cellXfs')!
-  const fills = styleCollection(styles.documentElement as XmlElement, 'fills')!
   const sharedFile = zip.file('xl/sharedStrings.xml')
   const shared = sharedFile ? Array.from(parser.parseFromString(await sharedFile.async('string'), 'application/xml')
     .getElementsByTagNameNS(SPREADSHEET_NS, 'si')).map(node => node.textContent || '') : []
@@ -3581,61 +3578,30 @@ async function sharePackingShipmentFields(zip: JSZip, form: CustomsExportInput['
     return Number(text(serial)) > 0 && Boolean(item && (directChild(item, 'f') || text(item)))
   }))
   if (!active.length) return
-  const firstLabel = directChildren(active[0], 'c').find(cell => cellColumn(cell.getAttribute('r') || '') === 'D')!
-  const firstValue = ensureXmlCell(doc, rowAt(rowNumber(active[0]) + 1), 'D')
-  const fillId = String(directChildren(fills, 'fill').length)
-  const fill = styles.createElementNS(SPREADSHEET_NS, 'fill')
-  const pattern = styles.createElementNS(SPREADSHEET_NS, 'patternFill')
-  pattern.setAttribute('patternType', 'solid')
-  const color = styles.createElementNS(SPREADSHEET_NS, 'fgColor')
-  color.setAttribute('rgb', 'FFFFF2CC'); pattern.appendChild(color); fill.appendChild(pattern); fills.appendChild(fill)
-  const topStyle = (base: XmlElement, input: boolean) => {
-    const xf = directChildren(xfs, 'xf')[Number(base.getAttribute('s') || 0)].cloneNode(true) as XmlElement
-    const valueFont = directChildren(xfs, 'xf')[Number(firstValue.getAttribute('s') || 0)].getAttribute('fontId')
-    if (valueFont) { xf.setAttribute('fontId', valueFont); xf.setAttribute('applyFont', '1') }
-    let alignment = directChild(xf, 'alignment')
-    if (!alignment) { alignment = styles.createElementNS(SPREADSHEET_NS, 'alignment'); xf.insertBefore(alignment, directChild(xf, 'protection') || directChild(xf, 'extLst') || null) }
-    alignment.setAttribute('horizontal', 'left'); alignment.setAttribute('vertical', 'center'); alignment.setAttribute('wrapText', '0')
-    xf.setAttribute('applyAlignment', '1')
-    if (input) { xf.setAttribute('fillId', fillId); xf.setAttribute('applyFill', '1'); xf.setAttribute('numFmtId', '49'); xf.setAttribute('applyNumberFormat', '1') }
-    const id = String(directChildren(xfs, 'xf').length); xfs.appendChild(xf); return id
-  }
-  const labelStyle = topStyle(firstLabel, false), inputStyle = topStyle(firstValue, true)
+  const firstRow = rowNumber(active[0]) + 1
   const container = String(form.containerNo ?? '').trim(), seal = String(form.blNo ?? '').trim()
-  const top = rowAt(4)
-  top.setAttribute('ht', '26'); top.setAttribute('customHeight', '1')
-  for (const [columns, value, style] of [
-    [['A', 'B'], '柜号 / Container', labelStyle], [['C', 'D', 'E'], container, inputStyle],
-    [['F', 'G'], '封号 / Seal No.', labelStyle], [['H', 'I', 'J', 'K'], seal, inputStyle],
-  ] as Array<[string[], string, string]>) {
-    columns.forEach((column, index) => {
-      const cell = ensureXmlCell(doc, top, column)
-      clearXmlCell(cell); cell.removeAttribute('cm'); cell.setAttribute('s', style)
-      if (index) return
-      cell.setAttribute('t', 'inlineStr')
-      const inline = doc.createElementNS(SPREADSHEET_NS, 'is'), valueNode = doc.createElementNS(SPREADSHEET_NS, 't')
-      valueNode.textContent = value; inline.appendChild(valueNode); cell.appendChild(inline)
-    })
-  }
-  const merges = directChild(doc.documentElement as XmlElement, 'mergeCells')!
-  for (const ref of ['A4:B4', 'C4:E4', 'F4:G4', 'H4:K4']) {
-    if (directChildren(merges, 'mergeCell').some(merge => merge.getAttribute('ref') === ref)) continue
-    const merge = doc.createElementNS(SPREADSHEET_NS, 'mergeCell'); merge.setAttribute('ref', ref); merges.appendChild(merge)
-  }
-  merges.setAttribute('count', String(directChildren(merges, 'mergeCell').length))
-  for (const section of active) for (const [column, source, value] of [['D', '$C$4', container], ['H', '$H$4', seal]]) {
+  for (const [index, section] of active.entries()) for (const [column, value] of [['D', container], ['H', seal]]) {
     const cell = ensureXmlCell(doc, rowAt(rowNumber(section) + 1), column)
-    clearXmlCell(cell); cell.removeAttribute('cm'); cell.setAttribute('t', 'str')
-    const formula = doc.createElementNS(SPREADSHEET_NS, 'f'), cached = doc.createElementNS(SPREADSHEET_NS, 'v')
-    formula.textContent = `IF(${source}="","",${source})`; cached.textContent = value
-    cell.appendChild(formula); cell.appendChild(cached)
+    clearXmlCell(cell); cell.removeAttribute('cm')
+    if (index === 0) {
+      // Use the existing 8. Container / 9. Seal Number fields, without adding
+      // a second input bar above PACKING LIST or relying on another workbook.
+      cell.setAttribute('t', 'inlineStr')
+      const inline = doc.createElementNS(SPREADSHEET_NS, 'is'), text = doc.createElementNS(SPREADSHEET_NS, 't')
+      text.textContent = value; inline.appendChild(text); cell.appendChild(inline)
+    } else {
+      cell.setAttribute('t', 'str')
+      const reference = `$${column}$${firstRow}`
+      const formula = doc.createElementNS(SPREADSHEET_NS, 'f'), cached = doc.createElementNS(SPREADSHEET_NS, 'v')
+      formula.textContent = `IF(${reference}="","",${reference})`; cached.textContent = value
+      cell.appendChild(formula); cell.appendChild(cached)
+    }
   }
   // New cells follow existing row/column order for Excel and WPS.
   for (const row of directChildren(directChild(doc.documentElement as XmlElement, 'sheetData')!, 'row')) {
     directChildren(row, 'c').sort((a, b) => XLSX.utils.decode_cell(a.getAttribute('r')!).c - XLSX.utils.decode_cell(b.getAttribute('r')!).c).forEach(cell => row.appendChild(cell))
   }
-  fills.setAttribute('count', String(directChildren(fills, 'fill').length)); xfs.setAttribute('count', String(directChildren(xfs, 'xf').length))
-  zip.file(path, serializer.serializeToString(doc)); zip.file('xl/styles.xml', serializer.serializeToString(styles))
+  zip.file(path, serializer.serializeToString(doc))
 }
 
 /** Bind after table/formula restoration, so template header formulas cannot replace these links. */

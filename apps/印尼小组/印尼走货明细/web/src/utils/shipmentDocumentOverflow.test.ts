@@ -79,7 +79,7 @@ async function sheets(zip: JSZip) {
 it.each(['RRI', 'RRM'].flatMap(customer => [true, false].map(mixed => ({ customer, mixed }))))('超过15份及印尼原容量仍导出全部合同、发票、装箱单（$customer，mixed=$mixed）', async ({ customer, mixed }) => {
   const items = Array.from({ length: 20 }, (_, index) => ({ material_id: index + 1, supplier: seller.keyword,
     qty: 10 + index, kg: 10 + index, cartons: 1, price: 2, currency: 'US$',
-    contract_no: `SYN-C-${index}`, invoice_no: `SYN-I-${index}`, bl_head: mixed && index % 5 === 0 ? 'PT SYNTHETIC' : 'RRI' }))
+    contract_no: `${mixed && index % 5 === 0 ? 'YN' : 'SYN'}-C-${index}`, invoice_no: `SYN-I-${index}`, bl_head: mixed && index % 5 === 0 ? 'PT SYNTHETIC' : 'RRI' }))
   // The final continuation's one invoice also exceeds its original detail-row
   // capacity, exercising continuation creation together with table expansion.
   items.push(...Array.from({ length: 11 }, (_, index) => ({ ...items[19], material_id: 21 + index, qty: 1, kg: 1 })))

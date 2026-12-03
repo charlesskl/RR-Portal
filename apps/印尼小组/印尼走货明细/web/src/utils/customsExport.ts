@@ -130,9 +130,18 @@ export interface CustomsExportInput {
   mainOnly?: boolean
 }
 
-export function isIndonesiaBlHead(value?: string) {
-  const head = (value || '').trim()
-  return Boolean(head && !/(?:实业|實業|全球|\bRRI\b|\bRRM\b)/i.test(head))
+export function contractDocumentEntity(value?: string): 'industry' | 'global' | 'indonesia' | undefined {
+  const number = (value || '').trim().toUpperCase()
+  if (/^RPIRRI/.test(number)) return 'industry'
+  if (/^RWCRRM/.test(number)) return 'global'
+  if (/^(?:YN|RY)/.test(number)) return 'indonesia'
+  return undefined
+}
+
+export function isIndonesiaDocument(item: Pick<CustomsItem, 'contract_no' | 'invoice_no'>) {
+  // Invoice numbers can identify an unnumbered contract, but must never
+  // override a populated contract number (or infer ownership from BL text).
+  return contractDocumentEntity(item.contract_no?.trim() ? item.contract_no : item.invoice_no) === 'indonesia'
 }
 
 const HUASHENGYI_BANK_INFO = [
@@ -471,7 +480,7 @@ function collectLinkedDocumentGroups(
     const contract = (item.contract_no || '').trim()
     const invoice = (item.invoice_no || '').trim()
     const seller = sellerForItem?.(item)
-    const indo = isIndonesiaBlHead(item.bl_head)
+    const indo = isIndonesiaDocument(item)
     const sellerKey = seller ? String(seller.id ?? seller.full ?? seller.keyword) : ''
     const key = `${contract}\u0000${invoice}\u0000${sellerKey}\u0000${indo ? 'ID' : 'PRIMARY'}`
     let group = byKey.get(key)
@@ -587,7 +596,7 @@ function populateLinkedDocuments(
     },
     {
       contractStart: 47, contractHeader: 'H52', contractDate: 'H56', contractRows: [71, 86],
-      invoiceStart: 40, invoiceHeader: 'J42', invoiceDate: 'J44', invoiceContract: 'J46', invoiceRows: [56, 72],
+      invoiceStart: 32, invoiceHeader: 'J42', invoiceDate: 'J44', invoiceContract: 'J46', invoiceRows: [56, 72],
       packingHeader: '', packingRows: [0, 0],
     },
   ]
@@ -978,7 +987,7 @@ function collectDocumentGroups(sorted: CustomsItem[], grouping: DocumentGrouping
   sorted.forEach((item, index) => {
     const contract = (item.contract_no || '').trim()
     const invoice = (item.invoice_no || '').trim()
-    const indo = isIndonesiaBlHead(item.bl_head)
+    const indo = isIndonesiaDocument(item)
     const documentNo = grouping === 'contract' ? contract : invoice
     const key = `${documentNo}\u0000${indo ? 'ID' : 'GLOBAL'}`
     let group = byKey.get(key)
@@ -1086,6 +1095,14 @@ function populateGlobalIndoLinkedDocuments(wb: XLSX.WorkBook, mainName: string, 
 }
 
 export async function buildCustomsWorkbook(input: CustomsExportInput): Promise<Blob> {
+  if (!input.mainOnly) for (const item of input.items) {
+    const entity = contractDocumentEntity(item.contract_no)
+    const customer = (input.form.customer || '').toUpperCase()
+    if (entity === 'industry' && !customer.includes('RRI'))
+      throw new Error(`合同 ${item.contract_no} 属于实业，请选择 RRI 后导出，避免套用全球合同模板`)
+    if (entity === 'global' && customer.includes('RRI'))
+      throw new Error(`合同 ${item.contract_no} 属于全球，请选择 RRM 后导出，避免套用实业合同模板`)
+  }
   return buildCustomsWorkbookBatch(input)
 }
 
@@ -1196,7 +1213,7 @@ async function buildCustomsWorkbookBatch(input: CustomsExportInput, selectedGrou
   const sellerForItem = input.seller
     ? () => input.seller
     : input.supplierProfiles
-      ? (item: CustomsItem) => isIndonesiaBlHead(item.bl_head)
+      ? (item: CustomsItem) => isIndonesiaDocument(item)
         ? supplierForLine(item.supplier || matOf(item)?.supplier || '', input.supplierProfiles!, true)
         : documentSellerForLine(
           item.supplier || matOf(item)?.supplier || '',
@@ -1208,7 +1225,7 @@ async function buildCustomsWorkbookBatch(input: CustomsExportInput, selectedGrou
   const batches = legacyDocuments ? [] : shipmentDocumentBatches(collectLinkedDocumentGroups(sorted, sellerForItem), String(form.customer || '').toUpperCase().includes('RRI'))
   const linkedDocumentGroups = selectedGroups ?? batches[0] ?? []
 
-  if (!legacyDocuments && !embeddedIndonesiaDocuments && sorted.some(item => isIndonesiaBlHead(item.bl_head))) {
+  if (!legacyDocuments && !embeddedIndonesiaDocuments && sorted.some(isIndonesiaDocument)) {
     if (!input.indonesiaTemplateBuffer) throw new Error('缺少印尼合同/印尼发票模板')
     attachIndonesiaDocumentSheets(wbObj, input.indonesiaTemplateBuffer, newName)
   }
@@ -1612,7 +1629,7 @@ async function buildCustomsWorkbookBatch(input: CustomsExportInput, selectedGrou
     outZip = generatedZip
     await restoreTemplateDocumentStyles(templateBuffer, outZip, oldName, newName, sorted.map(effCustoms), sorted.map(item => item.currency || '¥'),
       sorted.map(item => matOf(item)?.unit_kg || (item.material_snapshot as Material | undefined)?.unit_kg))
-    if (!embeddedIndonesiaDocuments && input.indonesiaTemplateBuffer && sorted.some(item => isIndonesiaBlHead(item.bl_head))) {
+    if (!embeddedIndonesiaDocuments && input.indonesiaTemplateBuffer && sorted.some(isIndonesiaDocument)) {
       await restoreIndonesiaDocumentStyles(input.indonesiaTemplateBuffer, outZip)
     }
     documentPlans = await resizeModernLinkedDocumentTables(outZip, newName, linkedDocumentGroups, String(form.customer || '').toUpperCase().includes('RRI'))
@@ -1655,10 +1672,39 @@ async function buildCustomsWorkbookBatch(input: CustomsExportInput, selectedGrou
     await addPackingGrandTotal(outZip, newName, mainTotalRow)
     await sharePackingShipmentFields(outZip, form)
   }
+  if (!input.mainOnly) await refreshIndonesiaPrintAreas(outZip)
   await showFullDocumentUnitPrices(outZip, newName)
   const mainPath = (await workbookSheetParts(outZip)).get(newName)
   if (mainPath) await addWorksheetComments(outZip, mainPath, quantityComments)
   return await outZip.generateAsync({ type: 'blob' })
+}
+
+// Imported Indonesia sheets inherit the old workbook's defined names. Rebuild
+// their print bounds after pruning/resizing/stacking, including surviving footers.
+async function refreshIndonesiaPrintAreas(zip: JSZip) {
+  const parser = new DOMParser(), serializer = new XMLSerializer()
+  const workbook = parser.parseFromString(await zip.file('xl/workbook.xml')!.async('string'), 'application/xml')
+  const root = workbook.documentElement as XmlElement
+  const sheets = Array.from(workbook.getElementsByTagNameNS(SPREADSHEET_NS, 'sheet')) as XmlElement[]
+  let names = directChild(root, 'definedNames')
+  if (!names) {
+    names = workbook.createElementNS(SPREADSHEET_NS, 'definedNames') as XmlElement
+    root.insertBefore(names, directChild(root, 'calcPr') || null)
+  }
+  for (const [name, path] of await workbookSheetParts(zip)) {
+    if (!['印尼合同', '印尼发票'].includes(name)) continue
+    const doc = parser.parseFromString(await zip.file(path)!.async('string'), 'application/xml')
+    const last = Math.max(1, ...Array.from(doc.getElementsByTagNameNS(SPREADSHEET_NS, 'row')).map(rowNumber))
+    const index = String(sheets.findIndex(sheet => sheet.getAttribute('name') === name))
+    for (const old of directChildren(names, 'definedName')) {
+      if (old.getAttribute('name') === '_xlnm.Print_Area' && old.getAttribute('localSheetId') === index) names.removeChild(old)
+    }
+    const area = workbook.createElementNS(SPREADSHEET_NS, 'definedName') as XmlElement
+    area.setAttribute('name', '_xlnm.Print_Area'); area.setAttribute('localSheetId', index)
+    area.textContent = `'${name}'!$A$1:$${name === '印尼合同' ? 'H' : 'J'}$${last}`
+    names.appendChild(area)
+  }
+  zip.file('xl/workbook.xml', serializer.serializeToString(workbook))
 }
 
 /** Template style restoration must not hide the pallet's explicit line breaks. */
@@ -3198,14 +3244,15 @@ async function restoreDocumentStyles(sourceZip: JSZip, outputZip: JSZip, sheetNa
       const sourceStyle = Number(cell.getAttribute('s') || 0)
       cell.setAttribute('s', String(styleOffset + sourceStyle))
     }
-    if (layoutOnly) {
-      // 列/行的默认样式也引用源 styles.xml，必须与单元格一起偏移。
-      for (const tag of ['row', 'col']) {
-        for (const node of Array.from(sourceDoc.getElementsByTagNameNS(SPREADSHEET_NS, tag)) as XmlElement[]) {
-          const attr = tag === 'col' ? 'style' : 's'
-          if (node.hasAttribute(attr)) node.setAttribute(attr, String(styleOffset + Number(node.getAttribute(attr))))
-        }
+    // Defaults also reference the source style table. In particular, leaving
+    // an Indonesia column's old ID can apply a border to the entire column.
+    for (const tag of ['row', 'col']) {
+      for (const node of Array.from(sourceDoc.getElementsByTagNameNS(SPREADSHEET_NS, tag)) as XmlElement[]) {
+        const attr = tag === 'col' ? 'style' : 's'
+        if (node.hasAttribute(attr)) node.setAttribute(attr, String(styleOffset + Number(node.getAttribute(attr))))
       }
+    }
+    if (layoutOnly) {
       const generatedDoc = parser.parseFromString(await outputSheet.async('string'), 'application/xml')
       restoreAuxiliaryLayout(sourceDoc, generatedDoc)
       outputZip.file(outputPath, serializer.serializeToString(generatedDoc))

@@ -18,7 +18,7 @@ it.each(['RRI', 'RRM'])('same-company alias cannot erase the selected seller arc
   const bytes = (name: string) => Uint8Array.from(readFileSync(new URL('../../public/' + name, import.meta.url))).buffer
   const items = [1, 2].map(id => ({ material_id: id, qty: 10, kg: 10, price: 2, currency: 'USD',
     supplier: id === 1 ? '原始采购供应商' : selected.keyword,
-    customs_company: HUASHENGYI_FULL_NAME, contract_no: 'SYN-C-' + id, invoice_no: 'SYN-I-' + id,
+    customs_company: HUASHENGYI_FULL_NAME, contract_no: (id === 1 ? 'SYN-C-' : 'YN-C-') + id, invoice_no: 'SYN-I-' + id,
     bl_head: id === 1 ? 'RRI' : 'PT SYNTHETIC',
   }))
   const blob = await buildCustomsWorkbook({

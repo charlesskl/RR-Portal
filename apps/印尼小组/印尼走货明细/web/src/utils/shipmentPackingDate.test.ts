@@ -7,7 +7,7 @@ it.each(['rri', 'rrm', 'legacy'].flatMap(template => [true, false].map(loaded =>
   'packing dates use loading date and never invoice/sample dates ($template, loaded=$loaded)', async ({ template, loaded }) => {
     const bytes = (name: string) => Uint8Array.from(readFileSync(new URL('../../public/' + name, import.meta.url))).buffer
     const items = [1, 2].map(id => ({ material_id: id, qty: 1, kg: 1, price: 2,
-      contract_no: 'SYN-C-' + id, invoice_no: '000' + id,
+      contract_no: (id === 1 ? 'SYN-C-' : 'YN-C-') + id, invoice_no: '000' + id,
       contract_date: '2026-09-03', invoice_date: '2026-09-04',
       bl_head: id === 1 ? 'RRI' : 'PT SYNTHETIC',
     }))

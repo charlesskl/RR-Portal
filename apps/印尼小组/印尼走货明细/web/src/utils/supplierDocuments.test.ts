@@ -1119,7 +1119,7 @@ describe('supplier document export', () => {
     }
   })
 
-  it('uses Indonesia documents and the actual supplier when the BL header is neither RRI nor RRM', async () => {
+  it('uses Indonesia documents and the actual supplier for an RY contract', async () => {
     const item = {
       material_id: 2,
       supplier: secondSeller.keyword,
@@ -1128,7 +1128,7 @@ describe('supplier document export', () => {
       qty: 20,
       kg: 12.5,
       cartons: 2,
-      contract_no: 'ID-C-1',
+      contract_no: 'RY-C-1',
       contract_date: '2026-09-20',
       invoice_no: 'ID-I-1',
       invoice_date: '2026-09-21',
@@ -1148,7 +1148,7 @@ describe('supplier document export', () => {
     expect(wb.SheetNames).toContain('印尼发票')
     expect(wb.SheetNames).not.toContain('全球合同')
     expect(wb.SheetNames).not.toContain('全球发票')
-    expect(wb.Sheets['印尼合同'].H7.v).toBe('ID-C-1')
+    expect(wb.Sheets['印尼合同'].H7.v).toBe('RY-C-1')
     expect(XLSX.utils.decode_range(wb.Sheets['印尼合同']['!ref']!).e.r).toBeLessThan(49)
     expect(wb.Sheets['印尼合同'].C13.v).toBe(secondSeller.full)
     expect(wb.Sheets['印尼合同'].F25.v).toBe('CIF IDSRG,Semarang')
@@ -1184,7 +1184,7 @@ describe('supplier document export', () => {
       {
         material_id: 2, supplier: secondSeller.keyword, customs_company: '其他报关公司',
         bl_head: '东莞市雅洛轩进出口贸易有限公司', qty: 1,
-        contract_no: 'ID-C-1', invoice_no: 'ID-I-1',
+        contract_no: 'RY-C-1', invoice_no: 'ID-I-1',
       },
     ]
     const file = await buildCustomsWorkbook({
@@ -1203,7 +1203,7 @@ describe('supplier document export', () => {
     expect(wb.SheetNames).toContain('印尼合同')
     expect(wb.SheetNames).toContain('印尼发票')
     expect(wb.SheetNames).not.toContain('出货地址')
-    expect(wb.Sheets['印尼合同'].H6.v).toBe('ID-C-1')
+    expect(wb.Sheets['印尼合同'].H6.v).toBe('RY-C-1')
     expect(wb.Sheets['印尼发票'].J10.v).toBe('ID-I-1')
     expect(wb.Sheets['印尼发票'].C35).toMatchObject({ f: 'I34', v: 0 })
     expect(Object.values(wb.Sheets['印尼发票']).some((cell: any) => cell?.v === 4558.43)).toBe(false)

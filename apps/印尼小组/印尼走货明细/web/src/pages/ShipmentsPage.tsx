@@ -1141,7 +1141,7 @@ export default function ShipmentsPage() {
 
     setExporting(true)
     try {
-      const { buildCustomsWorkbook, customsFileName, dataUrlToBytes, isIndonesiaBlHead } = await import('../utils/customsExport')
+      const { buildCustomsWorkbook, customsFileName, dataUrlToBytes, isIndonesiaDocument } = await import('../utils/customsExport')
       // 1) RRI/RRM 模板本身已按顺序预留多份合同、发票和装箱单；整票只生成一个工作簿。
       const templateName = String(v.customer || '').toUpperCase().includes('RRI')
         ? 'template-customs-rri.xlsx'
@@ -1195,7 +1195,7 @@ export default function ShipmentsPage() {
       const sellerKeys = new Set<string>()
       for (const item of items) {
         const material = materials.get(item.material_id!)
-        const seller = isIndonesiaBlHead(item.bl_head)
+        const seller = isIndonesiaDocument(item)
           ? supplierForLine(item.supplier || material?.supplier || '', dictionaries.suppliers || [], true)
           : documentSellerForLine(
             item.supplier || material?.supplier || '',

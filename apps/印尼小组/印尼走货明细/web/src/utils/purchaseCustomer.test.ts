@@ -4,7 +4,7 @@ import ts from 'typescript'
 import dayjs from 'dayjs'
 import { describe, expect, it, vi } from 'vitest'
 import { assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer } from './purchaseCustomer'
-import { purchaseMaterialBucket, purchaseMaterialLine, purchaseSelectionSource, purchaseSelectionSupplier } from './purchaseMaterialSelection'
+import { purchaseMaterialBucket, purchaseMaterialChoices, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, selectedPurchaseMaterials } from './purchaseMaterialSelection'
 import { purchaseItemCodes } from './purchaseCustoms'
 import { purchaseOrderNumbers } from './purchaseOrderMerge'
 import { poDetermineEntity, poGenContractNo, poLineCurrency } from './poNumber'
@@ -19,7 +19,7 @@ const products = [spin, tomy].map(row => ({ code: row.code, customer: row.custom
 // synthetic order to the user's database, and do not duplicate page logic.
 const page = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('PurchasePage.tsx', page, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['generateBySupplier', 'confirmMaterials', 'materialChoiceCustomer', 'applyQuotePrices', 'applyAutoSpoilage', 'spoilageRate', 'roundPurchaseQuantity']
+const names = ['generateBySupplier', 'confirmMaterials', 'materialChoiceSchedule', 'materialChoiceCustomer', 'applyQuotePrices', 'applyAutoSpoilage', 'spoilageRate', 'roundPurchaseQuantity', 'pickFromSchedule', 'selectedSchedRows']
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) functions.push(node.getText(tree))
@@ -34,27 +34,97 @@ function harness(schedules = [spin, tomy], mode = 'generate') {
   const api = { get: vi.fn(async () => ({ data: [] })), post: vi.fn(async () => ({ data: {} })) }
   const message = { warning: vi.fn(), success: vi.fn() }
   const setItems = vi.fn()
+  const materialGroups = purchaseScheduleMaterialGroups(schedules, mode !== 'separate')
   const context = createContext({
-    api, message, dayjs, purchaseMaterialBucket, purchaseMaterialLine, purchaseSelectionSource, purchaseSelectionSupplier,
+    api, message, dayjs, purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseSelectionSource, purchaseSelectionSupplier,
     assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer, purchaseItemCodes,
     purchaseOrderNumbers, poDetermineEntity, poGenContractNo, poLineCurrency,
     rows: [], items: [], schedRows: schedules, purchaseProducts: products, productCodes: products.map(p => p.code),
     materialSelection: { mode, schedules },
+    materialGroups,
     resolveProductCode: (code: string) => code,
     confirmBatchOrder: vi.fn(async () => 'HS'),
     form: { getFieldValue: (key: string) => key === 'supplier' ? 'Same Supplier' : 'IRRIHS0405' },
     setItems, setMergeUndo: vi.fn(), setSchedPickerOpen: vi.fn(), setPickerSelKeys: vi.fn(),
+    setMaterialSelection: vi.fn(), pickerSelKeys: schedules.map((_, i) => String(i)),
     setEditing: vi.fn(), setCreating: vi.fn(), setDrawerFull: vi.fn(), load: vi.fn(),
   })
   runInContext(executable, context)
-  context.choices = schedules.map((row, index) => ({
-    key: String(index), groupKey: String(index), productCode: row.code, quantity: row.qty,
+  context.choices = materialGroups.map((group, index) => ({
+    key: String(index), groupKey: group.key, productCode: group.code, quantity: group.quantity,
     material: { id: index + 1, supplier: 'Same Supplier', name_zh: 'Box', spec: 'S1', usage_qty: 2, category: '彩盒' },
   }))
   return { context, api, message, setItems }
 }
 
 describe('purchase customer isolation', () => {
+  it('selects each material once for three same-SKU schedules and posts all source orders', async () => {
+    const schedules = [1896, 402, 834].map((qty, i) => ({ ...spin, qty, orderNo: `SELECT-${i}`,
+      eta: i === 2 ? '2027-03-01' : '2027-02-26' }))
+    const { context, api } = harness(schedules)
+    const materials = [
+      { id: 101, supplier: 'Same Supplier', name_zh: 'Need A', usage_qty: 2, category: '耗材' },
+      { id: 102, supplier: 'Another Supplier', name_zh: 'Need B', usage_qty: 1, category: '耗材' },
+      { id: 103, supplier: 'Unchecked Supplier', name_zh: 'Do not order', usage_qty: 1 },
+    ]
+    const options = purchaseScheduleMaterialGroups(schedules).flatMap(group => purchaseMaterialChoices(materials, group.code, group))
+    context.choices = selectedPurchaseMaterials(options, ['0:101', '0:102'], {})
+    expect(await runInContext('generateBySupplier(choices)', context)).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(2)
+    const payloads = api.post.mock.calls.map(call => (call as unknown as [string, any])[1])
+    expect(payloads.map(p => p.supplier)).toEqual(['Same Supplier', 'Another Supplier'])
+    expect(payloads[0].items).toHaveLength(1)
+    expect(payloads[0].items[0]).toMatchObject({ material_id: 101, ordered_qty: 3132, material_qty: 6264,
+      purchase_qty: 6264, tomy_po: 'SELECT-0; SELECT-1; SELECT-2', eta: '2027-02-26' })
+    expect(payloads[1].items[0]).toMatchObject({ material_id: 102, ordered_qty: 3132, material_qty: 3132 })
+  })
+  it('appends one aggregated material row and retains every order and customer PO', async () => {
+    const schedules = [1896, 402, 834].map((qty, i) => ({ ...spin, qty, orderNo: `APPEND-${i}`,
+      customerPO: `CUST-${i}`, eta: i === 2 ? '2027-03-01' : '2027-02-26' }))
+    const { context, api, setItems } = harness(schedules, 'append')
+    context.choices[0].material.category = '耗材'
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(api.post).not.toHaveBeenCalled() // existing PO is still saved explicitly
+    const updater = setItems.mock.calls[0][0] as (rows: unknown[]) => any[]
+    const added = updater([])
+    expect(added).toHaveLength(1)
+    expect(added[0]).toMatchObject({ ordered_qty: 3132, material_qty: 6264, purchase_qty: 6264,
+      tomy_po: 'APPEND-0; APPEND-1; APPEND-2', notes: 'CUST PO CUST-0; CUST-1; CUST-2', eta: '2027-02-26' })
+  })
+  it('still creates separate orders when per-schedule splitting is explicitly selected', async () => {
+    const schedules = [1896, 402, 834].map((qty, i) => ({ ...spin, qty, orderNo: `SEPARATE-${i}` }))
+    const { context, api } = harness(schedules, 'separate')
+    expect(await runInContext('generateBySupplier(choices)', context)).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(3)
+    expect(api.post.mock.calls.map(call => (call as unknown as [string, any])[1].items[0].ordered_qty)).toEqual([1896, 402, 834])
+  })
+  it('row-level material selection includes checked matching SKUs, but never unrelated or unchecked rows', () => {
+    const schedules = [spin, { ...spin, orderNo: 'SPIN-2' }, { ...spin, orderNo: 'SPIN-3' }, tomy]
+    const { context } = harness(schedules)
+    runInContext('pickFromSchedule(schedRows[0], 0)', context)
+    expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: schedules.slice(0, 3) })
+    context.pickerSelKeys = ['1', '2', '3']
+    runInContext('pickFromSchedule(schedRows[0], 0)', context)
+    expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: [schedules[0]] })
+  })
+  it('keeps a zero-quantity cancellation out of the positive group, its PO links and its ship date', async () => {
+    const schedules = [
+      { ...spin, qty: 100, orderNo: 'LIVE-1', eta: '2027-02-12' },
+      { ...spin, qty: 0, orderNo: 'CANCELLED', eta: '2027-01-01' },
+      { ...spin, qty: 20, orderNo: 'LIVE-2', eta: '2027-02-15' },
+    ]
+    const { context, api } = harness(schedules)
+    const choices = context.materialGroups
+    expect(choices.map((g: { quantity: number }) => g.quantity)).toEqual([120, 0])
+    runInContext('pickFromSchedule(schedRows[0], 0)', context)
+    expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: [schedules[0], schedules[2]] })
+    runInContext('pickFromSchedule(schedRows[1], 1)', context)
+    expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: [schedules[1]] })
+    expect(await runInContext('generateBySupplier([choices[0]])', context)).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const payload = (api.post.mock.calls[0] as unknown as [string, any])[1]
+    expect(payload.items[0]).toMatchObject({ ordered_qty: 120, tomy_po: 'LIVE-1; LIVE-2', eta: '2027-02-12' })
+  })
   it('normalizes Spin aliases while preserving legacy TOMY sources', () => {
     expect(purchaseScheduleCustomer({ customer: ' SPIN MASTER ' })).toBe('Spin Master')
     expect(purchaseScheduleCustomer({ source: 'spin' })).toBe('Spin Master')

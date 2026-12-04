@@ -101,6 +101,11 @@ public sealed class SchedulePoTrackingIntegrationTests
         Assert.Equal(JsonValueKind.Null, row.GetProperty("shipped_qty").ValueKind);
         Assert.Equal(4, row.GetProperty("records").GetArrayLength());
         await db.ExecuteAsync("UPDATE po_items SET tomy_po='MA-1；MA-2' WHERE id=1");
+        var incomplete = await View(controller);
+        Assert.Equal(JsonValueKind.Null, incomplete.GetProperty("materials")[0].GetProperty("reference_totals").ValueKind);
+        await db.ExecuteAsync("""
+            INSERT INTO schedules VALUES (4,'TOMY','[{"source":"KIK","code":"47712A","orderNo":"MA-2"}]')
+            """);
         var shared = await View(controller);
         Assert.Equal(JsonValueKind.Null, shared.GetProperty("materials")[0].GetProperty("purchase_qty").ValueKind);
         Assert.Equal(1, shared.GetProperty("review_count").GetInt32());

@@ -135,13 +135,16 @@ public static class SchedulePoTracking
             if (!codes.Contains(target.Code) || orders.Count > 0 && !orders.Contains(target.OrderNo)) continue;
             var prefix = Prefix(string.IsNullOrWhiteSpace(line.SourcePoNo) ? line.PoNo : line.SourcePoNo);
             if (prefix is not null && prefix != target.Source) continue;
-            var owners = evidence.Where(e => codes.Contains(e.Code) && (orders.Count == 0 || orders.Contains(e.OrderNo)))
-                .Where(e => prefix is null || e.Source == prefix).Select(e => (e.Customer, e.Source)).Distinct().ToList();
+            var matches = evidence.Where(e => codes.Contains(e.Code) && (orders.Count == 0 || orders.Contains(e.OrderNo)))
+                .Where(e => prefix is null || e.Source == prefix).ToList();
+            var owners = matches.Select(e => (e.Customer, e.Source)).Distinct().ToList();
             if (owners.Count > 0 && !owners.Contains((target.Customer, target.Source))) continue;
             var associationIssues = new List<string>();
             if (orders.Count == 0) associationIssues.Add("采购明细未关联排期 PO，待核对");
             if (orders.Count > 1 || codes.Count > 1) associationIssues.Add("多个排期 PO 或货号共用采购明细，未记录各自分配数量，待分配");
             if (owners.Count != 1) associationIssues.Add("采购明细的客户或 RRI/RRM 来源不唯一，待核对");
+            var covered = codes.IsSubsetOf(matches.Select(e => e.Code)) && orders.IsSubsetOf(matches.Select(e => e.OrderNo));
+            if (!covered) associationIssues.Add("部分关联订单或货号缺少归属记录，待核对");
             var assigned = associationIssues.Count == 0;
             var material = new Material
             {
@@ -150,7 +153,7 @@ public static class SchedulePoTracking
                 unit = line.Unit, linked_order_nos = line.OrderNos,
                 purchase_qty = assigned ? line.PurchaseQty : null, received_qty = assigned ? line.ReceivedQty : null,
                 received_spare_qty = assigned ? line.SpareQty : null, outbound_qty = assigned ? line.OutboundQty : null,
-                reference_totals = owners.Count == 1 ? new PurchaseLineTotals
+                reference_totals = owners.Count == 1 && covered ? new PurchaseLineTotals
                 {
                     purchase_qty = line.PurchaseQty, received_qty = line.ReceivedQty,
                     received_spare_qty = line.SpareQty, outbound_qty = line.OutboundQty,

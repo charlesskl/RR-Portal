@@ -9,7 +9,7 @@ def _normalize_date(s):
     """将各种日期格式统一为YYYY-MM-DD"""
     if not s:
         return ''
-    s = str(s).strip().replace('/', '-')
+    s = str(s).strip().replace('/', '-').replace('.', '-')
     # YYYY-MM-DD
     m = re.match(r'(\d{4})-(\d{1,2})-(\d{1,2})', s)
     if m:
@@ -205,6 +205,8 @@ class ExcelPOParser:
     # ===== 主入口 =====
 
     def parse(self, excel_path):
+        self._fname = os.path.basename(excel_path)
+        self._item_fix_notes = []
         wb = openpyxl.load_workbook(excel_path, data_only=True, read_only=True)
         ws = wb.active
 
@@ -219,9 +221,29 @@ class ExcelPOParser:
 
         # 2. 解析头部信息
         header = self._parse_header(all_text)
+        # 手工单允许字母数字 PO，但只能取明确的 ZURU PO 字段，不能从备注/文件名猜。
+        manual_header = self._manual_header_from_ws(ws)
+        self._manual_order = bool(manual_header)
+        if manual_header:
+            header.update(manual_header)
+            country = header.get('destination_cn', '')
+            header['destination_cn'] = '手工单/' + country if country else '手工单'
+
+        # 2.5 表头值兜底：PDF转Excel有时把表头值做成浮动文本框（单元格为空），
+        #     从xl/drawings的文本框按行对齐补回；仍缺PO号则从文件名兜底
+        self._shape_list = self._iter_shape_texts(excel_path)
+        _hdr_notes = []
+        self._fill_header_from_shapes(excel_path, ws, header, _hdr_notes)
 
         # 3. 解析商品行
         lines = self._parse_lines(ws)
+
+        # 3.2 客PO兜底：行级客PO为空时补表头客PO（仅当表头是单一值；多值说明各行不同，不适用）
+        _hdr_cpo = (header.get('customer_po_header') or '').strip()
+        if _hdr_cpo and not re.search(r'\s', _hdr_cpo):
+            for ln in lines:
+                if not ln.get('customer_po'):
+                    ln['customer_po'] = _hdr_cpo
 
         # 3.5 delivery兜底：line无delivery时用header的ship_date
         _fallback_date = header.get('ship_date', '')
@@ -280,7 +302,17 @@ class ExcelPOParser:
 
         # 4. 解析备注/包装信息（行迭代法，支持断层空行）
         reqs = self._parse_requirements_from_ws(ws)
+        self._supplement_requirements_shapes(excel_path, ws, reqs, _hdr_notes)
         reqs.update(self._parse_requirements(all_text))  # 补充revision字段
+        if self._manual_order:
+            _hdr_notes.append(f'{self._fname}: 已识别手工单 {header["po_number"]}，正式PO到达后请人工核对关联，勿重复入单')
+            line_skus = {re.sub(r'\s+', '', ln.get('sku', '')).upper() for ln in lines}
+            mentioned = set(re.findall(r'(?<![A-Z0-9])\d{4,6}[A-Z]{1,3}\d{0,3}(?![A-Z0-9])',
+                                       reqs.get('packaging_info', '').upper()))
+            extra_skus = sorted(mentioned - line_skus)
+            if extra_skus:
+                _hdr_notes.append(f'{self._fname}: 包装说明含非本单商品行货号 {", ".join(extra_skus)}，'
+                                  '可能是引用其他货号或原单笔误，请核对；系统保留原文，未自动替换')
 
         # 5. 检测取消单（单元格文字 + 浮动形状水印）
         is_cancel = self._detect_cancel(all_text) or self._detect_cancel_shape(excel_path)
@@ -288,14 +320,48 @@ class ExcelPOParser:
         wb.close()
         return {**header, 'lines': lines, **reqs,
                 'is_cancel': is_cancel, 'raw_text': all_text[:8000],
-                'mixed_groups': mixed_groups}
+                'mixed_groups': mixed_groups,
+                'header_fallback_notes': _hdr_notes + getattr(self, '_item_fix_notes', [])}
+
+    @staticmethod
+    def _manual_header_from_ws(ws):
+        """识别 ZURU 表头中的字母数字手工单号；重复页眉必须指向同一单号。"""
+        po_values, customer_po_values = set(), set()
+        for row in ws.iter_rows(max_row=40, max_col=50):
+            values = [str(c.value or '').strip() for c in row]
+            for i, value in enumerate(values):
+                label = re.sub(r'\s+', ' ', value).strip()
+                po_match = re.match(r'^ZURU\s+Inc\.?\s+PO\s*#\s*[:：]?\s*(.*)$', label, re.I)
+                cpo_match = re.match(r'^Customer\s+PO\s*#?\s*[:：]\s*(.*)$', label, re.I)
+                if not po_match and not cpo_match:
+                    continue
+                match = po_match or cpo_match
+                candidate = match.group(1).strip()
+                if not candidate:
+                    candidate = next((v for v in values[i + 1:] if v), '')
+                # 空客 PO 右侧的 Shipment/Payment 等字段不是客 PO 值。
+                if re.match(r'^(?:Shipment|Payment|Loading|Sales|Destination|Supplier|From|Customer)\b', candidate, re.I):
+                    candidate = ''
+                if po_match and candidate:
+                    po_values.add(candidate)
+                elif cpo_match and candidate:
+                    customer_po_values.add(candidate)
+        manual = {p for p in po_values if re.fullmatch(r'[A-Za-z][A-Za-z0-9/_-]{1,63}', p)
+                  and re.search(r'\d', p)}
+        if not manual:
+            return {}
+        if len(po_values) != 1:
+            raise ValueError('手工单包含多个不同PO号，请拆分文件后上传')
+        # 客 PO 为空就保留为空，避免旧全文正则越过空白抓到其他标签。
+        return {'po_number': next(iter(manual)), 'is_manual_order': True,
+                'customer_po_header': next(iter(customer_po_values)) if len(customer_po_values) == 1 else ''}
 
     def _collect_text(self, ws):
         """将所有单元格值拼接为文本（模拟PDF提取文本）
         用制表符分隔单元格，避免与_parse_header正则中的\\s{2,}终止条件冲突
         （如Customer Name后的'COOP FAGHANDEL'被两空格截断为'COOP'）"""
         rows_text = []
-        for row in ws.iter_rows(max_col=30, max_row=500):
+        for row in ws.iter_rows(max_col=50, max_row=500):
             cells = []
             for c in row:
                 v = c.value
@@ -311,11 +377,11 @@ class ExcelPOParser:
             m = re.search(p, text, re.IGNORECASE)
             return m.group(1).strip() if m else default
 
-        po = (f(r'PO#[:\s]*(4500\d{6})') or
+        po = (f(r'PO#[:\s]*([45]\d{9})') or
               f(r'Purchase\s+Order[:\s#]*(\d{10})') or
-              f(r'PO\s+Number[:\s]*(4\d{9})') or
-              f(r'PO[:\s]*#?\s*(4500\d{6})') or
-              f(r'Order\s+No\.?[:\s]*(4500\d{6})'))
+              f(r'PO\s+Number[:\s]*([45]\d{9})') or
+              f(r'PO[:\s]*#?\s*([45]\d{9})') or
+              f(r'Order\s+No\.?[:\s]*([45]\d{9})'))
 
         dest_raw = (f(r'Destination\s+Country[:\s]*(.+?)(?:\t|\n)') or
                     f(r'Ship\s+To\s+Country[:\s]*(.+?)(?:\t|\n)') or
@@ -323,24 +389,37 @@ class ExcelPOParser:
         # 过滤误捕获：若捕到的是字段标签（如"From:"、"Ship:"等），则丢弃
         # 原因：部分PO布局 Destination\tFrom:\tFrance，正则只抓到"From:"就停了
         if dest_raw and re.match(
-                r'^(?:From|Ship|Contact|Sales|Loading|Supplier|Buyer|To|Port)\b',
+                r'^(?:From|Ship|Contact|Sales|Loading|Supplier|Buyer|To|Port|Payment|Customer)\b',
                 dest_raw, re.I):
             dest_raw = ''
 
-        ship_date = (f(r'Shipment\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Shipment\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                     f(r'Ship\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Ship\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                     f(r'Delivery\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Delivery\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})'))
+        ship_date = (f(r'Shipment\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Shipment\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                     f(r'Ship\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Ship\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                     f(r'Delivery\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Delivery\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})'))
 
         # 客户名：用\t或\n截断（单元格边界），而非\s{2,}（客户名内部可能有多空格）
         customer = (f(r'Customer\s+Name[:\s]*(.+?)(?:\t|Payment|Loading|Shipment|\n)') or
                     f(r'Sold\s+To[:\s]*(.+?)(?:\t|Payment|Loading|Shipment|\n)') or
                     f(r'Bill\s+To[:\s]*(.+?)(?:\t|Payment|Loading|Shipment|\n)'))
+        # 过滤误捕获：Customer Name值为空时，正则会越过制表符抓到下一个字段标签
+        # （如"Payment  Terms:"），与cpo的过滤逻辑一致
+        if customer and re.match(
+                r'^(?:Payment|Loading|Shipment|Ship|Destination|Supplier|From|To|Customer)\b',
+                customer, re.I):
+            customer = ''
 
-        po_date_raw = (f(r'(?<![a-zA-Z])Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                       f(r'(?<![a-zA-Z])Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})'))
+        po_date_raw = ''
+        for _dm in re.finditer(
+                r'(?<![a-zA-Z])Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})',
+                text, re.I):
+            # 排除 Shipment Date / Delivery Date（表头Date值为空时正则会越位抓到它们）
+            if re.search(r'(Shipment|Delivery|Ship)\s*$', text[max(0, _dm.start() - 20):_dm.start()], re.I):
+                continue
+            po_date_raw = _dm.group(1)
+            break
 
         cpo = f(r'Customer\s+PO#?[:\s]*(.+?)(?:\t|Loading|Shipment|Payment|\n)')
         if cpo and re.match(r'(?:Loading|Shipment|Payment|Ship|Destination|Supplier)', cpo, re.I):
@@ -369,15 +448,107 @@ class ExcelPOParser:
             'sales_order': f(r'Sales\s+Order#?[:\s]*(\d+)'),
             'destination': dest_raw,
             # dest_raw为空时，尝试从客户名推断国家（如"ZURU FRANCE" → "France"）
-            'destination_cn': _country_cn(dest_raw) or _country_cn(
-                re.sub(r'^.*?\b(France|Germany|Spain|Italy|Australia|Japan|Korea|'
-                       r'Canada|Mexico|Brazil|Poland|Netherlands|Portugal|'
-                       r'Sweden|Norway|Denmark|Finland|Belgium|Austria|Switzerland|'
-                       r'United\s+Kingdom|UK|USA|United\s+States)\b.*$',
-                       r'\1', customer or '', flags=re.I)
-                if customer else ''),
+            'destination_cn': _country_cn(dest_raw) or (lambda _m: _country_cn(_m.group(1)) if _m else '')(
+                re.search(r'\b(France|Germany|Spain|Italy|Australia|Japan|Korea|'
+                          r'Canada|Mexico|Brazil|Poland|Netherlands|Portugal|'
+                          r'Sweden|Norway|Denmark|Finland|Belgium|Austria|Switzerland|'
+                          r'United\s+Kingdom|UK|USA|United\s+States|Panama|'
+                          r'New\s+Zealand|Colombia|Peru|Chile|Argentina)',
+                          customer or '', flags=re.I)),
             'loading_port': f(r'Loading\s+Port[:\s]*(.+?)(?:\t|\n)'),
         }
+
+    # 浮动文本框兜底：A列表头标签 → header字段（Customer PO必须先于PO#匹配）
+    _SHAPE_LABEL_MAP = [
+        (r'Customer\s+PO', 'customer_po_header'),
+        (r'PO\s*#', 'po_number'),
+        (r'Customer\s+Name', 'customer'),
+        (r'^\s*Date\s*[:：]?\s*$', 'po_date'),
+        (r'^\s*From\s*[:：]?\s*$', 'from_person'),
+    ]
+
+    @staticmethod
+    def _iter_shape_texts(excel_path):
+        """读取xlsx浮动文本框的文字，返回 [(1-based行, 1-based列, 文字)]。
+        PDF转Excel有时把表头的值/列表头做成浮动形状而非单元格，openpyxl读不到。"""
+        import zipfile
+        out = []
+        try:
+            with zipfile.ZipFile(excel_path, 'r') as zf:
+                draw_files = [n for n in zf.namelist()
+                              if n.startswith('xl/drawings/') and n.endswith('.xml')
+                              and 'rels' not in n]
+                for df in draw_files:
+                    xml = zf.read(df).decode('utf-8', errors='ignore')
+                    for am in re.finditer(
+                            r'<xdr:(?:oneCellAnchor|twoCellAnchor)[^>]*>(.*?)</xdr:(?:oneCellAnchor|twoCellAnchor)>',
+                            xml, re.DOTALL):
+                        blk = am.group(1)
+                        fm = re.search(r'<xdr:from><xdr:col>(\d+)</xdr:col>.*?<xdr:row>(\d+)</xdr:row>',
+                                       blk, re.DOTALL)
+                        if not fm:
+                            continue
+                        a_col, anchor_row = int(fm.group(1)), int(fm.group(2))  # 0-based
+                        if anchor_row > 15:
+                            continue  # 只处理表头区
+                        shapes = []
+                        for sp in re.finditer(r'<xdr:sp>.*?</xdr:sp>', blk, re.DOTALL):
+                            spx = sp.group(0)
+                            om = re.search(r'<a:off x="\d+" y="(\d+)"/>', spx)
+                            txt = ''.join(re.findall(r'<a:t[^>]*>([^<]*)</a:t>', spx)).strip()
+                            if txt:
+                                shapes.append((int(om.group(1)) if om else 0, txt))
+                        if not shapes:
+                            continue
+                        ys = sorted({y for y, _ in shapes})
+                        diffs = [b - a for a, b in zip(ys, ys[1:]) if b - a > 0]
+                        step = min(diffs) if diffs else 0
+                        for y, txt in shapes:
+                            r = anchor_row + 1 + (round(y / step) if step else 0)
+                            out.append((r, a_col + 1, txt))
+        except Exception:
+            pass
+        return out
+
+    def _fill_header_from_shapes(self, excel_path, ws, header, notes):
+        """表头值在浮动文本框里的兜底回填（只补空字段，不覆盖单元格读到的值）"""
+        missing = [k for _, k in self._SHAPE_LABEL_MAP if not header.get(k)]
+        if not missing:
+            return
+        row_texts = {}
+        for r, _c, txt in getattr(self, '_shape_list', None) or self._iter_shape_texts(excel_path):
+            row_texts.setdefault(r, txt)
+        if not row_texts:
+            return
+        fname = os.path.basename(excel_path)
+        for row in ws.iter_rows(min_row=1, max_row=20, max_col=1):
+            cell = row[0]
+            label = re.sub(r'\s+', ' ', str(cell.value or '')).strip()
+            if not label or cell.row not in row_texts:
+                continue
+            val = row_texts[cell.row]
+            for pat, key in self._SHAPE_LABEL_MAP:
+                if re.search(pat, label, re.I) and not header.get(key):
+                    if key == 'po_number':
+                        m2 = re.search(r'[45]\d{9}', val)
+                        if not m2:
+                            break
+                        header[key] = m2.group(0)
+                    elif key == 'po_date':
+                        header[key] = _normalize_date(val)
+                    else:
+                        header[key] = re.sub(r'\s{2,}', ' ', val).strip()
+                    notes.append(f'{fname}: 表头"{label}"的值取自浮动文本框（PDF转Excel未转入单元格），'
+                                 f'请核对：{header[key][:40]}')
+                    logging.info(f'[文本框兜底] {fname} {label} -> {header[key]}')
+                    break
+        # PO号仍缺：从文件名兜底（文员按PO号命名文件）
+        if not header.get('po_number'):
+            m2 = re.search(r'[45]\d{9}', fname)
+            if m2:
+                header['po_number'] = m2.group(0)
+                notes.append(f'{fname}: PO号取自文件名，请核对')
+                logging.info(f'[文件名兜底] {fname} -> PO {m2.group(0)}')
 
     def _parse_lines(self, ws):
         """从Excel中找到商品行表格并解析"""
@@ -407,7 +578,8 @@ class ExcelPOParser:
                         col_map['sku'] = i
                     elif 'SKU' in vu and 'SPEC' in vu:
                         col_map['sku_spec'] = i
-                    elif vu == 'NAME' or '品名' in vu or 'PRODUCT' in vu:
+                    elif vu == 'NAME' or '品名' in vu or 'PRODUCT' in vu or (
+                            getattr(self, '_manual_order', False) and vu == 'DESCRIPTION'):
                         col_map['name'] = i
                     elif 'BOM' in vu:
                         col_map['bom'] = i
@@ -441,7 +613,7 @@ class ExcelPOParser:
                     prev_row_vals = []
                     if header_row > 1:
                         try:
-                            prev_row = list(ws.iter_rows(min_row=header_row - 1, max_row=header_row - 1, max_col=30))
+                            prev_row = list(ws.iter_rows(min_row=header_row - 1, max_row=header_row - 1, max_col=50))
                             if prev_row:
                                 prev_row_vals = [str(c.value or '').strip().upper() for c in prev_row[0]]
                         except:
@@ -472,6 +644,15 @@ class ExcelPOParser:
 
         if not header_row or 'sku' not in col_map:
             return []
+
+        # 'Customer PO'列表头兜底：PDF转Excel可能把它做成浮动文本框（如4500226483），
+        # 单元格表头缺这一列时，用文本框的锚点列定位客PO列
+        if 'customer_po' not in col_map:
+            for srow, scol, stext in getattr(self, '_shape_list', None) or []:
+                if abs(srow - header_row) <= 1 and re.fullmatch(r'\s*customer\s*po#?\s*', stext, re.I):
+                    col_map['customer_po'] = scol - 1  # 锚点列是1-based
+                    logging.info(f'[文本框兜底] Customer PO列表头取自浮动文本框，列={scol}')
+                    break
 
         # 2. 从表头下一行开始读取数据
         # 收集行的同时处理续行合并（WPS导出可能把一个单元格拆成多行）
@@ -598,6 +779,28 @@ class ExcelPOParser:
             line_no = str(get('line_no', '')).strip()
             sku_spec = re.sub(r'[\s\n\r]+', '', str(get('sku_spec', sku)).strip())
             name = str(get('name', '')).strip()
+            # 货号合法性校验：部分PDF转Excel工具（非WPS）会把SKU-SPEC列切错，
+            # 如4500226814：SPEC"77843GQ1-S001"被切成 SKU列="77843GQ1"、SPEC列="S001"+品名，
+            # 导致货号变成品名文本。合法货号只含字母/数字/./-且不超长；
+            # 含逗号/斜杠/中文或超长即判定列错位。
+            if sku_spec and (re.search(r'[^A-Za-z0-9.\-]', sku_spec) or len(sku_spec) > 25):
+                _m_head = re.match(r'^(S\d{3,4})-', sku_spec)
+                if (_m_head and not name
+                        and re.fullmatch(r'\d{4,6}[A-Z]{0,3}\d{0,3}', sku or '')):
+                    # SKU列是SPEC前缀、SPEC列开头是S001段（品名为空说明也被吞进SPEC列）→ 拼回
+                    _cand = f'{sku}-{_m_head.group(1)}'
+                    self._item_fix_notes.append(
+                        f'{self._fname}: 货号列错位（PDF转Excel把SKU-SPEC切成两列），'
+                        f'已拼回 {_cand}，请核对')
+                    logging.info(f'[货号修复] {self._fname} {sku_spec[:30]}... -> {_cand}')
+                    sku_spec = _cand
+                else:
+                    # 无法安全拼回：回退用SKU，避免品名混进货号
+                    self._item_fix_notes.append(
+                        f'{self._fname}: 货号"{sku_spec[:30]}"疑似列错位混入品名，'
+                        f'已回退为 {sku}，请核对')
+                    logging.warning(f'[货号异常] {self._fname} spec={sku_spec[:40]!r} 回退为sku={sku!r}')
+                    sku_spec = sku
             barcode_raw = get('barcode', '')
             barcode = str(int(barcode_raw)) if isinstance(barcode_raw, float) else str(barcode_raw).strip()
 
@@ -709,6 +912,13 @@ class ExcelPOParser:
 
         return lines
 
+    @staticmethod
+    def _requirements_end(label):
+        # 手工模板没有 Order Modifiable Records，而且原表拼作 Requirments。
+        return bool(re.match(r'^(?:Order\s+Modifiable|Special\s+Requir(?:e)?ments|'
+                             r'Additional\s+Clause|Confirmed\s+And\s+Accepted|PURCHASE\s+ORDER)\b',
+                             label, re.I))
+
     def _parse_requirements_from_ws(self, ws):
         """行迭代法提取备注区域（Tracking Code ~ Order Modifiable Records），支持断层空行。
         比正则更可靠：合并单元格续行不会被漏读。"""
@@ -717,13 +927,12 @@ class ExcelPOParser:
         sections = {}  # label -> [content lines]
 
         for row in ws.iter_rows(max_row=600):
-            # A列标签
-            a_val = str(row[0].value or '').strip() if row else ''
-            # WPS 导出的标签常含多个空格，例如 "Tracking  Code:"
-            normalized_label = re.sub(r'\s+', ' ', a_val).strip()
+            # A列标签（规范化：多个连续空格合并为单个，兼容Excel双空格如"Tracking  Code:"）
+            a_val = re.sub(r'\s+', ' ', str(row[0].value or '')).strip() if row else ''
 
             # 停止：遇到 Order Modifiable Records
-            if re.search(r'Order\s+Modifiable', normalized_label, re.I):
+            if re.search(r'Order\s+Modifiable', a_val, re.I) or (getattr(self, '_manual_order', False)
+                                              and current_label and self._requirements_end(a_val)):
                 break
 
             # 内容列：从第2列(B)开始收集所有非空值
@@ -755,21 +964,51 @@ class ExcelPOParser:
                 content = '\n'.join(merged_lines)
 
             # 识别标签
-            if re.search(r'\bTracking\s+Code\b', normalized_label, re.I):
+            if re.search(r'\bTracking\s+Code\b', a_val, re.I):
                 current_label = 'tracking_code'
-                current_parts = [content] if content else []
+                # 标签+内容同在A列（PDF转Excel整行合并，如 "Tracking Code:   日期码格式：..."）
+                a_content = re.sub(r'^.*?Tracking\s+Code\s*[:：]\s*', '', a_val, flags=re.I).strip()
+                if a_content and content:
+                    current_parts = [a_content + '\n' + content]
+                elif a_content:
+                    current_parts = [a_content]
+                elif content:
+                    current_parts = [content]
+                else:
+                    current_parts = []
                 sections[current_label] = current_parts
-            elif re.search(r'\bPackaging\s+Info\b', normalized_label, re.I):
+            elif re.search(r'\bPackaging\s+Info\b', a_val, re.I):
                 current_label = 'packaging_info'
-                current_parts = [content] if content else []
+                # 标签+内容同在A列的情况同样兜底
+                a_content = re.sub(r'^.*?Packaging\s+Info\s*[:：]\s*', '', a_val, flags=re.I).strip()
+                if a_content and content:
+                    current_parts = [a_content + '\n' + content]
+                elif a_content:
+                    current_parts = [a_content]
+                elif content:
+                    current_parts = [content]
+                else:
+                    current_parts = []
                 sections[current_label] = current_parts
-            elif re.match(r'Remark\b', normalized_label, re.I):
+            elif re.match(r'Remark\b', a_val, re.I):
                 current_label = 'remark'
-                current_parts = [content] if content else []
+                # A列可能同时包含标签+内容（如 "Remark: 外箱材质..."），提取冒号后文本
+                a_content = re.sub(r'^Remark\s*[:：]\s*', '', a_val, flags=re.I).strip()
+                if a_content and content:
+                    current_parts = [a_content + '\n' + content]
+                elif a_content:
+                    current_parts = [a_content]
+                elif content:
+                    current_parts = [content]
+                else:
+                    current_parts = []
                 sections[current_label] = current_parts
             elif current_label and not a_val and content:
                 # 续行：A列为空，内容列有值
                 current_parts.append(content)
+            elif current_label and a_val and 'PRODUCT REQUERIMENTS' not in a_val.upper():
+                # 兜底续行：超长备注溢出到下一行A列自身（A列有文本但不匹配任何标签）
+                current_parts.append('\n'.join(x for x in (a_val, content) if x))
 
         tc = '\n'.join(sections.get('tracking_code', []))
         pi = '\n'.join(sections.get('packaging_info', []))
@@ -793,11 +1032,141 @@ class ExcelPOParser:
                 pi = '\n'.join(_pi_lines[:_split_idx]).rstrip()
                 rm = '\n'.join(_pi_lines[_split_idx:]).strip()
 
+        # 兜底2：无标签版面（PRODUCT REQUERIMENTS 下方直接是内容，没有
+        # Tracking Code/Packaging Info/Remark 标签行），整段收进 packaging_info
+        if not tc and not pi and not rm:
+            _in_block = False
+            _block = []
+            for row in ws.iter_rows(max_row=600):
+                a2 = re.sub(r'\s+', ' ', str(row[0].value or '')).strip() if row else ''
+                if 'Order Modifiable' in a2 or (getattr(self, '_manual_order', False)
+                                               and _in_block and self._requirements_end(a2)):
+                    break
+                if 'PRODUCT REQUERIMENTS' in a2:
+                    _in_block = True
+                    continue
+                if not _in_block:
+                    continue
+                # 标签行不当作内容（正常但内容为空的版面防护）
+                if 'Tracking Code' in a2 or 'Packaging Info' in a2 or re.match(r'Remark', a2, re.I):
+                    continue
+                for cell in row:
+                    v = str(cell.value or '').strip()
+                    if v:
+                        _block.append(v)
+            if _block:
+                pi = '\n'.join(_block)
+
         return {
             'tracking_code': tc,
             'packaging_info': pi,
             'remark': rm,
         }
+
+    @staticmethod
+    def _supplement_requirements_shapes(excel_path, ws, reqs, notes):
+        """补读当前工作表需求区域的 DrawingML 文字，不改原文件、不做图片 OCR。
+
+        不复用表头的 _iter_shape_texts：它限于前16行，且按表头行距推算位置。
+        这里只使用真实锚点划定区域，避免把修改记录、签名、其他工作表混入备注。
+        """
+        import posixpath
+        import zipfile
+        import xml.etree.ElementTree as ET
+
+        ns = {
+            's': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
+            'x': 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
+            'a': 'http://schemas.openxmlformats.org/drawingml/2006/main',
+            'r': 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+        }
+        label_re = re.compile(r'^(Tracking\s+Code|Packaging\s+Info|Remarks?|备注)\s*[:：]\s*', re.I)
+        keys = {'trackingcode': 'tracking_code', 'packaginginfo': 'packaging_info',
+                'remark': 'remark', 'remarks': 'remark', '备注': 'remark'}
+        start, end = None, None
+        cell_labels = []
+        for row_no, row in enumerate(ws.iter_rows(max_row=600, max_col=100), 1):
+            text = ' '.join(str(c.value or '') for c in row)
+            text = re.sub(r'\s+', ' ', text).strip()
+            if re.search(r'Order\s+Modifiable|Special\s+requir(?:e)?ments|Additional\s*Clause|Confirmed\s+by', text, re.I):
+                if start is not None:
+                    end = row_no
+                    break
+            if start is None and (re.search(r'PRODUCT\s+REQU(?:IRE|ERI)MENTS', text, re.I) or label_re.match(text)):
+                start = row_no
+            if start is not None:
+                m = label_re.match(text)
+                if m:
+                    cell_labels.append((row_no, keys[re.sub(r'\s+', '', m.group(1)).lower()]))
+        # 不把缺少边界的整张表作为备注，宁可提示人工复核。
+        if start is None or end is None:
+            return
+
+        fname = os.path.basename(excel_path)
+        recovered, pictures = [], 0
+        def compact(value):
+            return re.sub(r'\s+', '', value or '')
+
+        try:
+            with zipfile.ZipFile(excel_path) as zf:
+                # read_only 工作表提供 OOXML 路径；按关系解析，不能遍历其他表的 drawings。
+                sheet_path = ws._worksheet_path.lstrip('/')
+                rel_path = posixpath.join(posixpath.dirname(sheet_path), '_rels',
+                                         posixpath.basename(sheet_path) + '.rels')
+                if rel_path not in zf.namelist():
+                    return
+                rels = {r.get('Id'): r for r in ET.fromstring(zf.read(rel_path))}
+                sheet_xml = ET.fromstring(zf.read(sheet_path))
+                anchors = []
+                for drawing in sheet_xml.findall('s:drawing', ns):
+                    rel = rels.get(drawing.get('{%s}id' % ns['r']))
+                    if rel is None or rel.get('TargetMode') == 'External':
+                        continue
+                    target = rel.get('Target', '')
+                    path = (target.lstrip('/') if target.startswith('/') else
+                            posixpath.normpath(posixpath.join(posixpath.dirname(sheet_path), target)))
+                    for anchor in ET.fromstring(zf.read(path)):
+                        origin = anchor.find('x:from', ns)
+                        if origin is None:
+                            continue
+                        row_no = int(origin.findtext('x:row', default='-1', namespaces=ns)) + 1
+                        if not start <= row_no < end:
+                            continue
+                        offset = int(origin.findtext('x:rowOff', default='0', namespaces=ns))
+                        col = int(origin.findtext('x:col', default='0', namespaces=ns))
+                        anchors.append((row_no, offset, col, anchor))
+                for row_no, _, _, anchor in sorted(anchors, key=lambda a: a[:3]):
+                    pictures += len(anchor.findall('.//x:pic', ns))
+                    section = next((key for r, key in reversed(cell_labels) if r <= row_no), 'remark')
+                    for shape in anchor.findall('.//x:sp', ns):
+                        for para in shape.findall('x:txBody/a:p', ns):
+                            # 连接同一段的格式 run，保留段落/显式换行，XML 实体自动解码。
+                            text = ''.join('\n' if n.tag == '{%s}br' % ns['a'] else (n.text or '')
+                                           for n in para.iter()
+                                           if n.tag in ('{%s}t' % ns['a'], '{%s}br' % ns['a'])).strip()
+                            m = label_re.match(text)
+                            if m:
+                                section = keys[re.sub(r'\s+', '', m.group(1)).lower()]
+                                text = text[m.end():].strip()
+                            if not text:
+                                continue
+                            # 取消水印由 _detect_cancel_shape 单独处理，不属于包装/备注正文。
+                            if re.fullmatch(r'(?:PO\s*)?(?:CANCELLED|CANCELED|取消订单|订单取消|作废)[!！。.]?', text, re.I):
+                                continue
+                            existing = compact('\n'.join(reqs.get(k, '') for k in
+                                                         ('tracking_code', 'packaging_info', 'remark')))
+                            if compact(text) in existing:
+                                continue
+                            reqs[section] = '\n'.join(v for v in (reqs.get(section, ''), text) if v)
+                            recovered.append(text)
+        except Exception as exc:
+            logging.warning('需求文本框读取失败 %s: %s', fname, exc)
+            notes.append(f'{fname}: 备注区浮动文本框读取失败，请核对原始PO，不能视为备注完整')
+            return
+        if recovered:
+            notes.append(f'{fname}: 已从备注/包装区浮动文本框补读 {len(recovered)} 段文字，请核对原始PO')
+        if pictures:
+            notes.append(f'{fname}: 备注/包装区含图片，已补读可提取的文本框文字；纯图片文字未做OCR，请核对原始PO')
 
     def _parse_requirements(self, text):
         """提取修订记录（revision）。备注/包装信息由 _parse_requirements_from_ws 处理。"""

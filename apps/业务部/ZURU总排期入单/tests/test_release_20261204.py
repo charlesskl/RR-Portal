@@ -134,3 +134,36 @@ def test_textbox_remark_is_read_from_active_sheet_only(tmp_path):
     ExcelPOParser._supplement_requirements_shapes(path, Sheet(), reqs, notes)
     assert reqs['remark'] == 'Example EAN 1234567890123'
     assert notes
+
+
+def test_sparse_master_with_blank_first_column_and_gap(tmp_path):
+    master = tmp_path / 'sparse.xlsx'
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for row in [2, 620]:
+        ws.cell(row, ms.COL['po'], 'PO-1')
+        ws.cell(row, ms.COL['item'], 'SKU-' + str(row))
+    wb.save(master)
+    wb.close()
+    index, _, last_row = ms._build_index(master)
+    assert [index[('PO-1', 'SKU-' + str(row))] for row in [2, 620]] == [2, 620]
+    assert last_row == 620
+
+
+def test_confirmed_pack_counts_and_amounts_in_both_exports(tmp_path):
+    master = tmp_path / 'master.xlsx'
+    wb = openpyxl.Workbook()
+    wb.save(master)
+    wb.close()
+    orders = [{'po_number': 'TEST-1', 'lines': [
+        {'sku': 'S1', 'qty': 103, 'price': 4, 'is_mixed_carton': True, 'carton_count': 10},
+        {'sku': 'S2', 'qty': 160, 'price': 7, 'is_pallet': True, 'pallet_count': 2},
+        {'sku': 'S3', 'qty': 100, 'price': 4, 'outer_qty': 10}]}]
+    for path in [ms.generate_excel(orders, str(tmp_path))['path'],
+                 ms.write_orders(str(master), orders, str(tmp_path))['export_file']]:
+        with open(tmp_path / path, 'rb') as source:
+            wb = openpyxl.load_workbook(source)
+        ws = wb.active
+        assert [ws[f'L{r}'].value for r in [2, 3]] == [10, 2]
+        assert [ws[f'R{r}'].value for r in [2, 3, 4]] == ['=L2*Q2', '=L3*Q3', '=I4*Q4']
+        wb.close()

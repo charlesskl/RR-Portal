@@ -11,6 +11,13 @@ function sourceFieldForOutputCell(workbook, sheetName, address) {
   const worksheet = workbook.getWorksheet(sheetName);
   if (!worksheet) return null;
   const cell = worksheet.getCell(address);
+  if (cell.outputPricingParameter) return cell.outputPricingParameter;
+  if (cell.outputGroupRatio !== undefined) {
+    return { dept: 'molding', path: ['product_mix_ratios', cell.outputGroupRatio], groupRatio: true };
+  }
+  if (cell.outputCalculation?.kind === 'source-parameters') {
+    return { dept: cell.outputCalculation.department, sourceParameters: cell.outputCalculation };
+  }
   const label = text(worksheet.getCell(cell.row, 2).value);
   if (cell.col >= 4 && /^×\s*码点/.test(label)) return { dept: 'sales', path: ['shipping', 'markup_x'] };
   if (cell.col >= 4 && /^÷\s*找数/.test(label)) return { dept: 'sales', path: ['shipping', 'divisor'] };
@@ -28,16 +35,22 @@ function sourceFieldForOutputCell(workbook, sheetName, address) {
 
 function setPath(target, path, value) {
   let cursor = target;
-  path.slice(0, -1).forEach(key => {
-    if (!cursor[key] || typeof cursor[key] !== 'object' || Array.isArray(cursor[key])) cursor[key] = {};
+  path.slice(0, -1).forEach((key, index) => {
+    if (!Object.hasOwn(cursor, key) || !cursor[key] || typeof cursor[key] !== 'object') {
+      Object.defineProperty(cursor, key, { value: typeof path[index + 1] === 'number' ? [] : {}, enumerable: true, writable: true, configurable: true });
+    }
     cursor = cursor[key];
   });
-  cursor[path[path.length - 1]] = value;
+  Object.defineProperty(cursor, path[path.length - 1], { value, enumerable: true, writable: true, configurable: true });
 }
 
-async function syncOutputValueToSource(db, quoteId, workbook, sheetName, address, value, actor, verification = false) {
+function getPath(target, path) {
+  return path.reduce((cursor, key) => cursor?.[key], target);
+}
+
+async function syncOutputValueToSource(db, quoteId, workbook, sheetName, address, value, actor, verification = false, parameters = null) {
   const binding = sourceFieldForOutputCell(workbook, sheetName, address);
-  if (!binding || (verification && !binding.materialReference && !binding.unifiedIndonesia)) return null;
+  if (!binding || (verification && !binding.materialReference && !binding.unifiedIndonesia && !binding.sourceParameters && !binding.groupRatio && !binding.pricingParameter)) return null;
   const table = verification ? 'quote_verification_sections' : 'quote_sections';
   const key = verification ? 'version_id' : 'quote_id';
   const overrides = verification ? 'quote_verification_output_overrides' : 'quote_output_overrides';
@@ -53,12 +66,23 @@ async function syncOutputValueToSource(db, quoteId, workbook, sheetName, address
   try { payload = JSON.parse(section.payload_json || '{}'); }
   catch (_) { throw Object.assign(new Error('部门来源数据损坏，不能保存'), { status: 409 }); }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw Object.assign(new Error('部门来源数据无效'), { status: 409 });
-  setPath(payload, binding.path, value);
+  if (binding.sourceParameters) {
+    const result = require('../../frontend/department-cost-parameters').validate(binding.sourceParameters, parameters);
+    if (!result) throw Object.assign(new Error('计算参数无效，请重新读取后修改'), { status: 400 });
+    for (const field of binding.sourceParameters.fields) {
+      const next = result.values[field.id];
+      // Preserve unchanged source expressions and replace a changed raw formula
+      // together with its numeric value, so department saves cannot undo this edit.
+      if (Number(getPath(payload, field.path)) === next) continue;
+      setPath(payload, field.path, next);
+      if (field.rawPath) setPath(payload, field.rawPath, String(next));
+    }
+  } else setPath(payload, binding.path, value);
   const updatedAt = new Date(Math.max(Date.now(), (Date.parse(section.filled_at) || 0) + 1)).toISOString();
   await db.prepare(`UPDATE ${table} SET payload_json = ?, filled_by = ?, filled_at = ?,
     status = CASE WHEN status = 'approved' THEN 'filled' ELSE status END,
     reviewed_by = NULL,
-    reviewed_at = NULL
+    reviewed_at = NULL${verification ? ', review_comment = NULL' : ''}
     WHERE ${key} = ? AND dept = ?`).run(JSON.stringify(payload), actor, updatedAt, quoteId, binding.dept);
   await db.prepare(`DELETE FROM ${overrides} WHERE ${key} = ? AND sheet_name = ? AND cell_address = ?`)
     .run(quoteId, sheetName, address);

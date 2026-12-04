@@ -135,6 +135,108 @@ test('报价和核价完整明细只允许业务、工程访问，其他部门�
       assert.equal(audit.previous_reviewed_by, 'Synthetic reviewer');
     });
   }
+  await t.test('装配、喷油参数在报价和核价表内保存到真实来源，两项喷油费用和合计同步重算', async () => {
+    const q = await api('/quotes', 'POST', { quote_no: 'SOURCE-PARAM-Q', product_name: 'Synthetic parameters', customer: 'TEST', qty: 5000 });
+    const v = await api('/verifications', 'POST', { quote_no: 'SOURCE-PARAM-V', product_name: 'Synthetic parameters', customer: 'TEST', qty: 5000 });
+    assert.equal(q.status, 200);
+    assert.equal(v.status, 201);
+    for (const [base, table, key, target, overrides] of [
+      [`/quotes/${q.data.id}`, 'quote_sections', 'quote_id', q.data.id, 'quote_output_overrides'],
+      [`/verifications/versions/${v.data.version_id}`, 'quote_verification_sections', 'version_id', v.data.version_id, 'quote_verification_output_overrides'],
+    ]) {
+      const assembly = { assembly_base_rate: 240, assembly_step_groups: [
+        { product: '排拉工序', qty: 1000, team: 1, steps: [{ name: '装嵌', count: 2 }] },
+      ], packaging_labor: [{ name: '包装人工', qty: 1, unit_price: 0.2 }] };
+      const painting = { painting_items: [{ name: '主体', spray_qty: 2, spray_unit: 0.5,
+        spray_qty_raw: '1+1', spray_unit_raw: '1/2', pad_qty: 1, pad_unit: 0.2 }] };
+      const molding = { injection_loss_pct: 0, product_mix_ratios: { a: 1, b: 3 }, injection: [
+        { name: '甲', product_group_id: 'a', material: 'PVC', weight_g: 10, material_unit_price: 0.02, shot_price: 0.4 },
+        { name: '乙', product_group_id: 'b', material: 'PVC', weight_g: 30, material_unit_price: 0.02, shot_price: 0.8 },
+      ] };
+      const sales = { header: { fx_rmb_hkd: 0.85, fx_hkd_usd: 7.75 }, shipping: { markup_x: 1.2,
+        sew_markup_x: 1.11, elec_markup_x: 1.15, surtax_markup_x: 1.2, divisor: 0.98,
+        scenarios: [{ name: '出厂价', is_factory: true }] } };
+      for (const [dept, payload] of [['assembly', assembly], ['painting', painting], ['molding', molding], ['sales', sales]]) {
+        db.prepare(`UPDATE ${table} SET payload_json=? WHERE ${key}=? AND dept=?`).run(JSON.stringify(payload), target, dept);
+      }
+      const approve = () => db.prepare(`UPDATE ${table} SET status='approved',reviewed_by='Reviewer',reviewed_at='2026-12-04' WHERE ${key}=?`).run(target);
+      const find = (layout, label) => {
+        const sheet = layout.sheets.find(s => s.name === '报价明细');
+        const row = sheet.cells.find(c => c.value === label && (c.column === 3 || label === '直接成本合计')).row;
+        return sheet.cells.find(c => c.column === 4 && c.row === row);
+      };
+      const params = cell => Object.fromEntries(cell.calculation.fields.map(f => [f.id, f.value]));
+      const save = (cell, parameters) => api(`${base}/output-cell`, 'PUT', { sheet_name: '报价明细', cell_address: cell.address, parameters });
+      approve();
+      const beforeRows = db.prepare(`SELECT * FROM ${table} WHERE ${key}=? ORDER BY id`).all(target);
+      let layout = (await api(`${base}/output-layout`)).data;
+      assert.deepEqual(db.prepare(`SELECT * FROM ${table} WHERE ${key}=? ORDER BY id`).all(target), beforeRows);
+      assert.equal(layout.sheets.find(s => s.name === '报价明细').columnCount, 20);
+      const ratioSave = await api(`${base}/output-cell`, 'PUT', { sheet_name: '报价明细', cell_address: 'O11', value: 3 });
+      assert.equal(ratioSave.status, 200, JSON.stringify(ratioSave.data));
+      const moldSource = db.prepare(`SELECT * FROM ${table} WHERE ${key}=? AND dept='molding'`).get(target);
+      assert.equal(JSON.parse(moldSource.payload_json).product_mix_ratios.a, 3);
+      assert.equal(moldSource.status, 'filled');
+      assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key}=? AND status='approved'`).get(target).n, 7);
+      layout = (await api(`${base}/output-layout`)).data;
+      assert.ok(Math.abs(find(layout, '国内料价').rawValue - 0.4) < 1e-10);
+      const detailSheet = layout.sheets.find(s => s.name === '报价明细');
+      const markupLabel = detailSheet.cells.find(c => c.value === '车缝码点');
+      const markupCell = detailSheet.cells.find(c => c.row === markupLabel.row && c.column === markupLabel.column + 1);
+      const markupSave = await api(`${base}/output-cell`, 'PUT', { sheet_name: '报价明细', cell_address: markupCell.address, value: 1.18 });
+      assert.equal(markupSave.status, 200, JSON.stringify(markupSave.data));
+      const salesSource = db.prepare(`SELECT * FROM ${table} WHERE ${key}=? AND dept='sales'`).get(target);
+      assert.equal(JSON.parse(salesSource.payload_json).shipping.sew_markup_x, 1.18);
+      assert.equal(salesSource.status, 'filled');
+      approve();
+      let cell = find(layout, '排拉工序');
+      const input = params(cell);
+      input[cell.calculation.fields.find(f => f.path.at(-1) === 'qty').id] = 2000;
+      let response = await save(cell, input);
+      assert.equal(response.status, 200, JSON.stringify(response.data));
+      assert.equal(response.data.source_dept, 'assembly');
+      let section = db.prepare(`SELECT * FROM ${table} WHERE ${key}=? AND dept='assembly'`).get(target);
+      assert.equal(JSON.parse(section.payload_json).assembly_step_groups[0].qty, 2000);
+      assert.equal(JSON.parse(section.payload_json).assembly_step_groups[0].steps[0].count, 2, 'arrays and siblings preserved');
+      assert.equal(section.status, 'filled');
+      assert.equal(section.reviewed_by, null);
+      assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key}=? AND status='approved'`).get(target).n, 7);
+      layout = (await api(`${base}/output-layout`)).data;
+      assert.ok(Math.abs(find(layout, '排拉工序').rawValue - 0.24) < 1e-10);
+      cell = find(layout, '包装人工');
+      const packagingInput = params(cell);
+      packagingInput[cell.calculation.fields.find(f => f.path.at(-1) === 'unit_price').id] = 0.3;
+      response = await save(cell, packagingInput);
+      assert.equal(response.status, 200, JSON.stringify(response.data));
+      assert.equal(JSON.parse(db.prepare(`SELECT payload_json FROM ${table} WHERE ${key}=? AND dept='assembly'`).get(target).payload_json).packaging_labor[0].unit_price, 0.3);
+      for (const label of ['喷油人工', '油漆']) {
+        approve();
+        layout = (await api(`${base}/output-layout`)).data;
+        cell = find(layout, label);
+        const paintingInput = params(cell);
+        const newPrice = label === '喷油人工' ? 0.8 : 1;
+        paintingInput[cell.calculation.fields.find(f => f.path.at(-1) === 'spray_unit').id] = newPrice;
+        response = await save(cell, paintingInput);
+        assert.equal(response.status, 200, JSON.stringify(response.data));
+        section = db.prepare(`SELECT * FROM ${table} WHERE ${key}=? AND dept='painting'`).get(target);
+        const source = JSON.parse(section.payload_json);
+        assert.equal(source.painting_items[0].spray_unit, newPrice);
+        assert.equal(source.painting_items[0].spray_unit_raw, String(newPrice));
+        assert.equal(source.painting_items[0].spray_qty_raw, '1+1', 'unchanged source expression preserved');
+        assert.equal(section.status, 'filled');
+        assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${key}=? AND status='approved'`).get(target).n, 7);
+        const after = (await api(`${base}/output-layout`)).data;
+        assert.ok(Math.abs(find(after, '喷油人工').rawValue - (2 * newPrice + 0.2) * 0.7) < 1e-10);
+        assert.ok(Math.abs(find(after, '油漆').rawValue - (2 * newPrice + 0.2) * 0.3) < 1e-10);
+        assert.ok(find(after, '直接成本合计').rawValue > find(layout, '直接成本合计').rawValue);
+        assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM ${overrides} WHERE ${key}=?`).get(target).n, 0, 'source save does not leave an output-only correction');
+      }
+      const snapshot = db.prepare(`SELECT * FROM ${table} WHERE ${key}=? ORDER BY id`).all(target);
+      response = await save(cell, { ...params(cell), p0: '' });
+      assert.equal(response.status, 400);
+      assert.deepEqual(db.prepare(`SELECT * FROM ${table} WHERE ${key}=? ORDER BY id`).all(target), snapshot);
+    }
+  });
   await t.test('统一印尼比例从明细表保存后同步到所有报价和核价部门', async () => {
     for (const [url, table, key, target] of [
       [`/quotes/${id}/output-cell`, 'quote_sections', 'quote_id', id],

@@ -239,6 +239,22 @@ function buildQuotationDetail(ws, quote, molding) {
   ws.getRow(10).height = 15;
 
   const rows = injectionRows(molding);
+  const productGroups = require('./productMix').injectionProductGroups(molding);
+  const grouped = productGroups.length > 0;
+  const rowGroups = new Map(productGroups.flatMap(group => group.rows.map(item => [item.index, group])));
+  const ratioCells = new Map(productGroups.map(group => [group.key, `O${11 + group.rows[0].index}`]));
+  const averaged = productGroups.filter(group => !group.direct);
+  const denominator = averaged.reduce((sum, group) => sum + group.ratio, 0);
+  const factorOf = group => productGroups.length <= 1 || group?.direct ? 1
+    : denominator > 0 ? group.ratio / denominator : 0;
+  ws.outputInjectionFactors = new Map();
+  if (grouped) {
+    ws.unMergeCells('A9:M9');
+    ws.mergeCells(9, 1, 9, 17);
+    ['产品分组', '混装比例', '计价方式', '分摊系数'].forEach((label, index) => {
+      writeDetailCell(ws, 10, 14 + index, label, { color: TEMPLATE_RED, fill: 'FFF2F6FC' });
+    });
+  }
   const slots = Math.max(6, rows.length);
   const start = 11;
   const lossRate = lossPercentage / 100;
@@ -273,7 +289,7 @@ function buildQuotationDetail(ws, quote, molding) {
       materialPrice,
       text(source.machine_model || source.machine),
       source.sets == null || source.sets === '' ? 1 : number(source.sets),
-      number(source.target),
+      number(source.target ?? source.target_qty),
       labor,
       materialAmount,
       labor * 1.15,
@@ -322,6 +338,26 @@ function buildQuotationDetail(ws, quote, molding) {
       });
     });
     ws.getRow(row).height = 15;
+    if (source && grouped) {
+      const group = rowGroups.get(index);
+      const factor = factorOf(group);
+      const ratioAddress = ratioCells.get(group.key);
+      const first = group.rows[0].index === index;
+      const averageFormula = `IFERROR(O${row}/SUM(${averaged.map(g => ratioCells.get(g.key)).join(',')}),0)`;
+      const fields = [group.name,
+        group.direct || productGroups.length <= 1 ? '—' : first ? group.ratio : { formula: ratioAddress, result: group.ratio },
+        productGroups.length <= 1 ? '单组全额' : group.direct ? '独立计价' : '按比例加权',
+        productGroups.length <= 1 || group.direct ? 1 : { formula: averageFormula, result: factor }];
+      fields.forEach((value, offset) => {
+        const cell = writeDetailCell(ws, row, 14 + offset, value, { numFmt: offset === 3 ? '0.000000' : undefined });
+        cell.outputDepartment = 'molding';
+        cell.outputSourceIdentity = ['molding', 'product-group', group.key, source];
+      });
+      if (first && !group.direct && productGroups.length > 1) {
+        ws.getCell(ratioAddress).outputGroupRatio = group.key;
+      }
+      ws.outputInjectionFactors.set(index, { address: `Q${row}`, result: factor });
+    }
   }
 
   const totalRow = start + slots;
@@ -354,7 +390,13 @@ function buildQuotationDetail(ws, quote, molding) {
   };
   for (const [column, result] of Object.entries(sums)) {
     const letter = ws.getColumn(Number(column)).letter;
-    ws.getCell(totalRow, Number(column)).value = { formula: `SUM(${letter}${start}:${letter}${start + slots - 1})`, result };
+    const weightedResult = grouped ? rows.reduce((sum, source, index) => {
+      const cell = ws.getCell(start + index, Number(column));
+      return sum + number(cell.formula ? cell.result : cell.value) * factorOf(rowGroups.get(index));
+    }, 0) : result;
+    const formula = grouped ? `SUM(${rows.map((_, index) => `${letter}${start + index}*Q${start + index}`).join(',')})`
+      : `SUM(${letter}${start}:${letter}${start + slots - 1})`;
+    ws.getCell(totalRow, Number(column)).value = { formula, result: weightedResult };
     ws.getCell(totalRow, Number(column)).numFmt = Number(column) === 12 ? '0.000' : '0.0000';
   }
 
@@ -556,23 +598,26 @@ function itemizedFreeRows(payloads, costs) {
 function itemizedAssemblyRows(payloads, costs, quote) {
   const assembly = payloads.assembly || {};
   const rows = [];
-  const pushLegacy = (items, label) => (items || []).filter(item => !item.is_subtotal).forEach(item => {
+  const parameters = require('./outputDepartmentParameters');
+  const pushLegacy = (table, label) => (assembly[table] || []).forEach((item, index) => {
+    if (item.is_subtotal) return;
     rows.push(['', '装配工', text(item.name) || label, number(item.qty) * number(item.unit_price),
-      ['assembly_labor'], { itemized: true }]);
+      ['assembly_labor'], { itemized: true, sourceParameters: parameters.assemblyParameters(assembly, quote, table, index) }]);
   });
-  pushLegacy(assembly.assembly_labor, '组装');
-  pushLegacy(assembly.packaging_labor, '包装');
+  pushLegacy('assembly_labor', '组装');
+  pushLegacy('packaging_labor', '包装');
   const baseRate = number(assembly.assembly_base_rate, quote.factory_code === 'heyuan' ? 260 : 310);
-  const pushGroups = (groups, label) => (groups || []).forEach(group => {
+  const pushGroups = (table, label) => (assembly[table] || []).forEach((group, index) => {
     const people = (group.steps || []).reduce((sum, step) => sum + number(step.count), 0);
     const team = number(group.team, 1) || 1;
     const quantity = Math.max(number(group.qty), 1);
-    const factor = require('./assemblyMix').assemblyGroupFactor(group, groups);
+    const factor = require('./assemblyMix').assemblyGroupFactor(group, assembly[table]);
     rows.push(['', '装配工', text(group.product) || label,
-      baseRate * people / quantity * team * factor, ['assembly_labor'], { itemized: true }]);
+      baseRate * people / quantity * team * factor, ['assembly_labor'],
+      { itemized: true, sourceParameters: parameters.assemblyParameters(assembly, quote, table, index) }]);
   });
-  pushGroups(assembly.assembly_step_groups, '组装');
-  pushGroups(assembly.packaging_step_groups, '包装');
+  pushGroups('assembly_step_groups', '组装');
+  pushGroups('packaging_step_groups', '包装');
   const sum = rows.reduce((total, row) => total + number(row[3]), 0);
   const remainder = number(costs.components && costs.components.assembly_labor) - sum;
   if (Math.abs(remainder) >= 0.00005) {
@@ -681,7 +726,9 @@ function upperQuotationCostLinks(ws, molding, totalRow) {
     if (!material) return;
     const target = /^(PVC|TPR|TPE)\b/.test(material) ? domestic : imported;
     const address = `L${11 + index}`;
-    target.push({ address, result: number(ws.getCell(address).result) });
+    const factor = ws.outputInjectionFactors?.get(index);
+    target.push({ address: factor ? `${address}*${factor.address}` : address,
+      result: number(ws.getCell(address).result) * (factor?.result ?? 1) });
   });
   const linkedSum = cells => ({
     formula: cells.length === 0 ? '0'
@@ -1004,7 +1051,7 @@ function referenceMoqTiers(sales, payloads = {}) {
   return tiers.length ? [...new Set(tiers)].sort((left, right) => left - right) : fallback;
 }
 
-function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTotalRow, total, payloads) {
+function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTotalRow, total, payloads, source = {}) {
   const shipping = sales.shipping || {};
   const freightCalc = referenceFreightCalc(sales);
   const supplied = Array.isArray(shipping.scenarios)
@@ -1016,8 +1063,48 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
   const divisor = number(shipping.divisor, 0.98) || 0.98;
   const fx = number(sales.header && sales.header.fx_hkd_usd, 7.8) || 7.8;
   const moldCosts = engineering.mold_costs || {};
+  // Preserve existing basic quotation formulas, but never discard explicitly
+  // saved separate markups, amortization or customer-supplied product charges.
+  const sourcePricing = ['sew_markup_x', 'elec_markup_x', 'surtax_markup_x'].some(key => shipping[key] != null)
+    || (moldCosts.items || []).some(item => number(item.price_rmb) !== 0)
+    || number(moldCosts.customer_subsidy_usd) !== 0
+    || number(moldCosts.prototype_fee_usd ?? moldCosts.prototype_fee_rmb) !== 0
+    || (shipping.customer_supplied_products || []).some(item => number(item.amount_usd) !== 0);
+  const componentExpression = keys => {
+    const cells = keys.flatMap(key => source.componentCells?.get(key) || []);
+    return cells.length ? `SUM(${cells.join(',')})` : '0';
+  };
+  const mainKeys = [...(source.componentCells?.keys() || [])].filter(key => !['surtax', 'electronic', 'sewing_hair', 'sewing_cloth'].includes(key));
+  const mainExpression = componentExpression(mainKeys);
+  const sewingExpression = componentExpression(['sewing_hair', 'sewing_cloth']);
+  const electronicExpression = componentExpression(['electronic']);
+  const parameters = {};
+  let parameterEnd = startRow;
+  if (sourcePricing) {
+    const fallback = (value, alternate) => value == null || value === '' ? alternate : number(value);
+    const suppliedCharge = (shipping.customer_supplied_products || []).reduce((sum, item) => sum + number(item.amount_usd), 0);
+    const pricing = source.costs?.detailPricing || {};
+    const fields = [
+      ['sewing', '车缝码点', fallback(shipping.sew_markup_x, markup), ['shipping', 'sew_markup_x']],
+      ['electronic', '电子码点', fallback(shipping.elec_markup_x, markup), ['shipping', 'elec_markup_x']],
+      ['surtax', '附加税码点', fallback(shipping.surtax_markup_x, markup), ['shipping', 'surtax_markup_x']],
+      ['fx', 'HKD→USD 汇率', fx, ['header', 'fx_hkd_usd']],
+      ['mold', '模具摊费 USD/件', number(pricing.moldShare)],
+      ['prototype', '手板摊费 USD/件', number(pricing.prototypeShare)],
+      ['testing', '测试摊费 USD/件', number(pricing.testingShare)],
+      ['supplied', '客供产品 USD/件', suppliedCharge],
+    ];
+    fields.forEach(([key, label, value, path], index) => {
+      const row = startRow + index;
+      parameters[key] = `K${row}`;
+      writeDetailCell(ws, row, 10, label, { horizontal: 'left', fill: 'FFF2F6FC' });
+      const cell = writeDetailCell(ws, row, 11, path ? value : { formula: String(value), result: value }, { numFmt: '0.0000' });
+      if (path) cell.outputPricingParameter = { dept: 'sales', path, pricingParameter: true };
+      parameterEnd = row;
+    });
+  }
   const testingFee = number(moldCosts.testing_fee_usd ?? moldCosts.testing_fee_rmb);
-  const hasTestingFee = testingFee > 0;
+  const hasTestingFee = testingFee > 0 && !sourcePricing;
   const visibleScenarios = Array.isArray(shipping.scenarios) ? supplied : REFERENCE_FREIGHT_SCENARIOS;
   const definitions = visibleScenarios.map(scenario => {
     const key = freightScenarioKey(scenario.name) || scenario.key;
@@ -1071,6 +1158,7 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
   const quoteRows = [];
   const usdRows = [];
   const includedRows = [];
+  const beforeTaxFormulas = [];
   const tierRowCount = hasTestingFee ? 6 : 5;
   moqTiers.forEach((moq, groupIndex) => {
     const multiplierRow = baseRow + 1 + groupIndex * tierRowCount;
@@ -1080,15 +1168,28 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
     const includedRow = multiplierRow + 4;
     writeLeftRow(multiplierRow, '× 码点', scenarios.map(() => markup), { numFmt: '0.00' });
     writeLeftRow(divisorRow, '÷ 找数', scenarios.map(() => divisor), { numFmt: '0.0000' });
-    const quotedResults = baseResults.map(value => value * markup / divisor);
+    const sewingValue = number(source.costs?.components?.sewing_hair) + number(source.costs?.components?.sewing_cloth);
+    const electronicValue = number(source.costs?.components?.electronic);
+    const mainValue = total - sewingValue - electronicValue - number(source.costs?.detailPricing?.surtaxHkd);
+    const shares = sourcePricing ? ['mold', 'prototype', 'testing', 'supplied'].reduce((sum, key) => sum + number(ws.getCell(parameters[key]).result), 0) : 0;
+    const beforeTaxResults = scenarios.map(item => sourcePricing
+      ? ((Number(mainValue.toFixed(4)) + item.freight + item.lifting) * markup
+        + Number(sewingValue.toFixed(4)) * number(ws.getCell(parameters.sewing).value)
+        + Number(electronicValue.toFixed(4)) * number(ws.getCell(parameters.electronic).value)) / divisor / fx + shares : 0);
+    const quotedResults = baseResults.map((value, index) => sourcePricing
+      ? beforeTaxResults[index] * (1 + 0.004 * number(ws.getCell(parameters.surtax).value) / divisor) * fx
+      : value * markup / divisor);
     writeLeftRow(quoteRow, `报价（MOQ${moq / 1000}K）`, scenarios.map((_, index) => {
       const column = ws.getColumn(4 + index).letter;
-      return { formula: `${column}${baseRow}*${column}${multiplierRow}/${column}${divisorRow}`, result: quotedResults[index] };
+      const beforeTax = `((ROUND(${mainExpression},4)+${column}${freightRow}+${column}${liftingRow})*${column}${multiplierRow}+ROUND(${sewingExpression},4)*$${parameters.sewing}+ROUND(${electronicExpression},4)*$${parameters.electronic})/${column}${divisorRow}/$${parameters.fx}+${['mold','prototype','testing','supplied'].map(key => '$'+parameters[key]).join('+')}`;
+      if (sourcePricing && groupIndex === 0) beforeTaxFormulas.push(beforeTax);
+      return { formula: sourcePricing ? `((${beforeTax})*(1+0.004*$${parameters.surtax}/${column}${divisorRow}))*$${parameters.fx}`
+        : `${column}${baseRow}*${column}${multiplierRow}/${column}${divisorRow}`, result: quotedResults[index] };
     }), { bold: true, numFmt: '0.00' });
     const usdResults = quotedResults.map(value => value / fx);
     writeLeftRow(usdRow, '报价（USD）', scenarios.map((_, index) => {
       const column = ws.getColumn(4 + index).letter;
-      return { formula: `${column}${quoteRow}/${fx}`, result: usdResults[index] };
+      return { formula: `${column}${quoteRow}/${sourcePricing ? '$'+parameters.fx : fx}`, result: usdResults[index] };
     }), { bold: true, numFmt: '0.00' });
     if (hasTestingFee) {
       const testingShare = testingFee / moq;
@@ -1112,7 +1213,7 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
     });
   }
   return {
-    endRow: (hasTestingFee ? includedRows[includedRows.length - 1] : usdRows[usdRows.length - 1]) || baseRow,
+    endRow: Math.max(parameterEnd, (hasTestingFee ? includedRows[includedRows.length - 1] : usdRows[usdRows.length - 1]) || baseRow),
     quoteRows,
     usdRows,
     includedRows,
@@ -1120,6 +1221,8 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
     liftingRow,
     scenarioKeys: scenarios.map(item => item.key),
     scenarioResults: scenarios.map(item => ({ freight: item.freight, lifting: item.lifting })),
+    sourcePricing, parameters, beforeTaxFormulas,
+    customerScenario: definitions.length ? 1 : 0,
   };
 }
 
@@ -1286,7 +1389,7 @@ function buildReferenceLowerSections(ws, quote, sections, payloads, afterRow, so
       numFmt: index === 3 ? '0.0000' : undefined,
     }));
     ws.getCell(row, 4).outputDepartment = componentDepartments[keys[0]] || null;
-    ws.getCell(row, 4).outputSourceIdentity = values.map((value,index) => index === 5 && value ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'excludeFromIndonesiaFreight')) : value);
+    ws.getCell(row, 4).outputSourceIdentity = values.map((value,index) => index === 5 && value ? Object.fromEntries(Object.entries(value).filter(([key]) => !['excludeFromIndonesiaFreight', 'sourceParameters'].includes(key))) : value);
     const freightEligible = ['imp_mat', 'dom_mat', 'injection_labor', 'blow', 'slush',
       'hardware', 'motor', 'electronic', 'suction', 'glue_bag', 'color_box', 'battery',
       'libao', 'plating', 'flocking', 'other_buy'];
@@ -1297,9 +1400,11 @@ function buildReferenceLowerSections(ws, quote, sections, payloads, afterRow, so
       indonesiaBaseAdjustments.push(`${freightFactor}*(D${row}-(${original}))`);
       indonesiaBaseResult += freightFactor * ((formulaResult(ws.getCell(row, 4)) || 0) - original);
     }
-    if (values[5]?.calculation) {
+    const sourceParameters = values[5]?.sourceParameters || (['painting_labor', 'paint_material'].includes(keys[0])
+      ? require('./outputDepartmentParameters').paintingParameters(payloads.painting || {}, keys[0]) : null);
+    if (values[5]?.calculation || sourceParameters) {
       Object.defineProperty(ws.getCell(row, 4), 'outputCalculation', {
-        value: { ...values[5].calculation }, writable: true, configurable: true,
+        value: { ...(sourceParameters || values[5].calculation) }, writable: true, configurable: true,
       });
     }
     for (const key of keys) {
@@ -1358,15 +1463,25 @@ function buildReferenceLowerSections(ws, quote, sections, payloads, afterRow, so
   const laborTotal = number(components.injection_labor) + number(components.painting_labor) + number(components.assembly_labor);
   const lowerStart = Math.max(row, cartonEnd) + 2;
   const pricing = buildReferenceShippingPricing(
-    ws, salesPayload, payloads.engineering || {}, lowerStart, costTotalRow, total, payloads
+    ws, salesPayload, payloads.engineering || {}, lowerStart, costTotalRow, total, payloads, { componentCells, costs }
   );
   for (let r = lowerStart; r <= pricing.endRow; r++) ws.getRow(r).eachCell(c => { c.outputDepartment = 'sales'; });
   const selectedQuoteRow = pricing.quoteRows[pricing.quoteRows.length - 1];
-  const firstPriceCell = ws.getCell(selectedQuoteRow, 4);
+  const selectedColumn = pricing.sourcePricing ? 4 + pricing.customerScenario : 4;
+  const selectedLetter = ws.getColumn(selectedColumn).letter;
+  const firstPriceCell = ws.getCell(selectedQuoteRow, selectedColumn);
+  if (pricing.sourcePricing) {
+    const surtaxAddress = (componentCells.get('surtax') || [])[0];
+    if (surtaxAddress) ws.getCell(surtaxAddress).value = {
+      formula: `(${pricing.beforeTaxFormulas[pricing.customerScenario]})*0.004*$${pricing.parameters.fx}`,
+      result: number(costs.detailPricing?.surtaxHkd),
+    };
+  }
+  const selectedDivisor = number(shipping.divisor, 0.98) || 0.98;
   const quotedPrice = number(
     firstPriceCell.result ?? (firstPriceCell.value && firstPriceCell.value.result),
     costs.quotedPrice
-  );
+  ) * (pricing.sourcePricing ? selectedDivisor : 1);
   const profit = quotedPrice - total;
   const nonLabor = total - laborTotal;
   const tax13Keys = ['dom_mat', 'hardware', 'motor', 'color_box', 'battery', 'libao', 'flocking', 'other_buy', 'paint_material', 'glue_bag'];
@@ -1379,7 +1494,7 @@ function buildReferenceLowerSections(ws, quote, sections, payloads, afterRow, so
     + number(components.suction) * 0.06 + number(components.freight) * 0.0826
     + tax13Total * 0.115 + number(components.carton) / 1.1 * 0.115;
   // 底部汇总必须沿用本张“报价明细”的报价公式链，不再跨表拉取系统汇总。
-  const selectedPrice = { formula: `D${selectedQuoteRow}`, result: quotedPrice };
+  const selectedPrice = { formula: `${selectedLetter}${selectedQuoteRow}${pricing.sourcePricing ? '*'+selectedLetter+(selectedQuoteRow - 1) : ''}`, result: quotedPrice };
   const summaryStart = pricing.endRow + 2;
   const firstValueRow = summaryStart + 1;
   const secondStart = firstValueRow + 2;
@@ -1562,12 +1677,11 @@ async function buildOutputWorkbook(args) {
   args = { ...args, sections: require('../../frontend/indonesia-freight').normalizeSections(args.sections) };
   const workbook = await buildLegacyWorkbook(args);
   const payloads = parseSections(args.sections);
-  if (payloads.sales?.mixed_quote?.enabled || payloads.sales?.legacy_import?.excel_model
-      || require('./productMix').injectionProductGroups(payloads.molding || {}).length) {
+  if (payloads.sales?.mixed_quote?.enabled || payloads.sales?.legacy_import?.excel_model) {
     // These formats already have their own source-preserving calculation model.
     // Do not flatten mixed product costs or imported formulas into the single
     // product detail layout, which would discard their calculation inputs.
-    workbook.outputNotice = '此报价保留原有混装、分组或历史原表计算版式；请在对应部门修改资料。';
+    workbook.outputNotice = '此报价保留原有混装或历史原表计算版式；请在对应部门修改资料。';
     Object.defineProperty(workbook, 'outputEditState', {value:{
       editable:new Set(), overridden:new Set(), signatures:new Map(),
       conflicts:(args.overrides || []).map(row => ({sheet_name:row.sheet_name,cell_address:row.cell_address,
@@ -1582,6 +1696,10 @@ async function buildOutputWorkbook(args) {
     legacy.state = 'veryHidden';
   }
   if (payloads.sales?.output_unified_indonesia !== true) workbook.outputNotice = '当前保留各部门原有印尼运费。统一比例仅在主动修改并保存后生效；修改参考料价并保存会联动对应明细，恢复原值可还原原手填料价。';
+  if (require('./productMix').injectionProductGroups(payloads.molding || {}).length) {
+    workbook.outputNotice = '当前按原产品分组、混装比例及独立计价方式计算；右侧展示各组比例与分摊系数。修改工序或比例并保存后同步重算。'
+      + (workbook.outputNotice || '');
+  }
   const detail = workbook.addWorksheet('报价明细');
   configureSheet(detail);
   const costs = calculateQuoteCosts(args.quote || {}, args.sections || []);

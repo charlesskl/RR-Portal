@@ -13,15 +13,21 @@ interface MaterialSchedule extends PurchaseCustomerSchedule {
   qty?: number; eta?: string; customerPO?: string; productName?: string
 }
 
+export function purchaseScheduleGroupKey(row: MaterialSchedule) {
+  const code = row.code?.trim()
+  const qty = Number(row.qty)
+  // Zero-quantity cancellations and rows needing a quantity stay individually editable.
+  if (!code || !Number.isFinite(qty) || qty <= 0) return undefined
+  return purchaseMaterialBucket(row.source, '', code, purchaseScheduleCustomer(row))
+}
+
 /** Exact schedule SKUs share one material selection, including slash-containing
  * full codes. Catalogue aliases, customers and purchasing origins stay separate. */
 export function purchaseScheduleMaterialGroups<T extends MaterialSchedule>(rows: T[], mergeSameCode = true) {
   const buckets = new Map<string, { key: string; code: string; rows: T[] }>()
   rows.forEach((row, index) => {
     const code = (row.code || '').trim()
-    const bucket = mergeSameCode && code
-      ? purchaseMaterialBucket(row.source, '', code, purchaseScheduleCustomer(row))
-      : String(index)
+    const bucket = (mergeSameCode ? purchaseScheduleGroupKey(row) : undefined) ?? String(index)
     if (!buckets.has(bucket)) buckets.set(bucket, { key: String(index), code, rows: [] })
     buckets.get(bucket)!.rows.push(row)
   })

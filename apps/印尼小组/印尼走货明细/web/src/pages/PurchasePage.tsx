@@ -10,7 +10,7 @@ import { numToChinese, poCorrectHsyNumber, poLineCurrency, poDetermineEntity, po
 import './PurchasePage.css'
 import { combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
 import PurchaseMaterialPicker from '../components/PurchaseMaterialPicker'
-import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
+import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
 import { linkPurchaseLine, matchingLineSchedules } from '../utils/purchaseScheduleLink'
 import { assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer, type PurchaseCustomerProduct } from '../utils/purchaseCustomer'
 import { autoLinkPurchaseMaterials, planPurchaseNetWeight } from '../utils/purchaseNetWeight'
@@ -657,9 +657,9 @@ export default function PurchasePage() {
   useEffect(() => { loadPlaced() }, [productCodes])
 
   function pickFromSchedule(r: SchedRow, index: number) {
-    const key = purchaseMaterialBucket(r.source, '', r.code?.trim(), purchaseScheduleCustomer(r))
-    const picks = pickerSelKeys.map(String).includes(String(index)) && r.code?.trim()
-      ? selectedSchedRows().filter(row => purchaseMaterialBucket(row.source, '', row.code?.trim(), purchaseScheduleCustomer(row)) === key)
+    const key = purchaseScheduleGroupKey(r)
+    const picks = key && pickerSelKeys.map(String).includes(String(index))
+      ? selectedSchedRows().filter(row => purchaseScheduleGroupKey(row) === key)
       : [r]
     setMaterialSelection({ mode: 'append', schedules: picks })
   }

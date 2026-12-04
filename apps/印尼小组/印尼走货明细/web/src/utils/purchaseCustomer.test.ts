@@ -4,7 +4,7 @@ import ts from 'typescript'
 import dayjs from 'dayjs'
 import { describe, expect, it, vi } from 'vitest'
 import { assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer } from './purchaseCustomer'
-import { purchaseMaterialBucket, purchaseMaterialChoices, purchaseMaterialLine, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, selectedPurchaseMaterials } from './purchaseMaterialSelection'
+import { purchaseMaterialBucket, purchaseMaterialChoices, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, selectedPurchaseMaterials } from './purchaseMaterialSelection'
 import { purchaseItemCodes } from './purchaseCustoms'
 import { purchaseOrderNumbers } from './purchaseOrderMerge'
 import { poDetermineEntity, poGenContractNo, poLineCurrency } from './poNumber'
@@ -36,7 +36,7 @@ function harness(schedules = [spin, tomy], mode = 'generate') {
   const setItems = vi.fn()
   const materialGroups = purchaseScheduleMaterialGroups(schedules, mode !== 'separate')
   const context = createContext({
-    api, message, dayjs, purchaseMaterialBucket, purchaseMaterialLine, purchaseSelectionSource, purchaseSelectionSupplier,
+    api, message, dayjs, purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseSelectionSource, purchaseSelectionSupplier,
     assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer, purchaseItemCodes,
     purchaseOrderNumbers, poDetermineEntity, poGenContractNo, poLineCurrency,
     rows: [], items: [], schedRows: schedules, purchaseProducts: products, productCodes: products.map(p => p.code),
@@ -106,6 +106,24 @@ describe('purchase customer isolation', () => {
     context.pickerSelKeys = ['1', '2', '3']
     runInContext('pickFromSchedule(schedRows[0], 0)', context)
     expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: [schedules[0]] })
+  })
+  it('keeps a zero-quantity cancellation out of the positive group, its PO links and its ship date', async () => {
+    const schedules = [
+      { ...spin, qty: 100, orderNo: 'LIVE-1', eta: '2027-02-12' },
+      { ...spin, qty: 0, orderNo: 'CANCELLED', eta: '2027-01-01' },
+      { ...spin, qty: 20, orderNo: 'LIVE-2', eta: '2027-02-15' },
+    ]
+    const { context, api } = harness(schedules)
+    const choices = context.materialGroups
+    expect(choices.map((g: { quantity: number }) => g.quantity)).toEqual([120, 0])
+    runInContext('pickFromSchedule(schedRows[0], 0)', context)
+    expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: [schedules[0], schedules[2]] })
+    runInContext('pickFromSchedule(schedRows[1], 1)', context)
+    expect(context.setMaterialSelection).toHaveBeenLastCalledWith({ mode: 'append', schedules: [schedules[1]] })
+    expect(await runInContext('generateBySupplier([choices[0]])', context)).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(1)
+    const payload = (api.post.mock.calls[0] as unknown as [string, any])[1]
+    expect(payload.items[0]).toMatchObject({ ordered_qty: 120, tomy_po: 'LIVE-1; LIVE-2', eta: '2027-02-12' })
   })
   it('normalizes Spin aliases while preserving legacy TOMY sources', () => {
     expect(purchaseScheduleCustomer({ customer: ' SPIN MASTER ' })).toBe('Spin Master')

@@ -5,6 +5,34 @@ const rounded = value => +num(value).toFixed(4);
 const valueOr = (value, fallback) => value == null || value === '' ? fallback : num(value);
 const sum = (rows, fn) => (rows || []).reduce((total, row) => total + num(fn(row)), 0);
 
+function detailFreightKey(scenario) {
+  const name = String(scenario.name || '');
+  const prefix = /印尼|indo|indonesia/i.test(name) ? 'indo' : /盐田|YT|yt/.test(name) ? 'yt' : /香港|HK|hk/.test(name) ? 'hk' : null;
+  const type = /40\s*柜|40['"\s]*[尺呎]?|40hq/i.test(name) ? '40'
+    : /20\s*柜|20['"\s]*[尺呎]?|20hq/i.test(name) ? '20'
+    : /10\s*吨/.test(name) ? '10t' : /5\s*吨/.test(name) ? '5t' : null;
+  return prefix && prefix !== 'indo' && type ? prefix + type : '';
+}
+
+function detailFreightInputs(sales, engineering) {
+  const carton = engineering.carton_calc || {};
+  const fc = sales.freight_calc || {
+    cap_10t: 1166, cap_5t: 750, cap_40: 1980, cap_20: 883,
+    hk40: 8000, hk20: 7100, yt40: 7200, yt20: 6000,
+    hk10t: 14900, yt10t: 11500, hk5t: 12500, yt5t: 11000,
+  };
+  const cuft = num(carton.cuft) || num(carton.cl) * num(carton.cw) * num(carton.ch) / 1728;
+  const pcs = Math.max(num(carton.qty) || 1, 1);
+  const volume = cuft > 0 ? cuft : 1;
+  const rateFor = scenario => {
+    if (scenario.is_factory) return 0;
+    const key = detailFreightKey(scenario);
+    if (!key) return num(scenario.base_rmb);
+    return num(fc[key]) / Math.max(Math.round(num(fc['cap_' + key.slice(2)]) / volume), 1) / pcs;
+  };
+  return { freightCalc: fc, cuft: volume, quantity: pcs, rateFor };
+}
+
 // Match renderSummaryPane/renderShipping: base and shares are rounded only where
 // the detail page stores shipping.top; subsequent calculations keep precision.
 function calculateDetailPricing({ quote, sales, engineering, mainBase, sewingHkd, electronicHkd }) {
@@ -17,26 +45,7 @@ function calculateDetailPricing({ quote, sales, engineering, mainBase, sewingHkd
   const surtaxMarkup = valueOr(shipping.surtax_markup_x, markup);
   const freightPct = valueOr(shipping.freight_pct, 48);
   const liftingPct = valueOr(shipping.lifting_pct, 52);
-  const carton = engineering.carton_calc || {};
-  const fc = sales.freight_calc || {
-    cap_10t: 1166, cap_5t: 750, cap_40: 1980, cap_20: 883,
-    hk40: 8000, hk20: 7100, yt40: 7200, yt20: 6000,
-    hk10t: 14900, yt10t: 11500, hk5t: 12500, yt5t: 11000,
-  };
-  const cuft = num(carton.cuft) || num(carton.cl) * num(carton.cw) * num(carton.ch) / 1728;
-  const pcs = Math.max(num(carton.qty) || 1, 1);
-  const rateFor = scenario => {
-    if (scenario.is_factory) return 0;
-    const name = String(scenario.name || '');
-    const prefix = /印尼|indo|indonesia/i.test(name) ? 'indo' : /盐田|YT|yt/.test(name) ? 'yt' : /香港|HK|hk/.test(name) ? 'hk' : null;
-    const type = /40\s*柜|40['"\s]*[尺呎]?|40hq/i.test(name) ? '40'
-      : /20\s*柜|20['"\s]*[尺呎]?|20hq/i.test(name) ? '20'
-      : /10\s*吨/.test(name) ? '10t' : /5\s*吨/.test(name) ? '5t' : null;
-    if (prefix && prefix !== 'indo' && type) {
-      return num(fc[prefix + type]) / Math.max(Math.round(num(fc['cap_' + type]) / (cuft > 0 ? cuft : 1)), 1) / pcs;
-    }
-    return num(scenario.base_rmb);
-  };
+  const { rateFor } = detailFreightInputs(sales, engineering);
   const mc = engineering.mold_costs || {};
   const amortQty = Math.max(num(mc.amortization_qty) || num(sales.pricing?.mold_amortization_qty) || num(quote.qty), 1);
   const moldFx = num(mc.fx_rmb_usd) || 7.75;
@@ -60,4 +69,4 @@ function calculateDetailPricing({ quote, sales, engineering, mainBase, sewingHkd
     moldShare, prototypeShare, testingShare, scenarioRates: scenarios.map(rateFor) };
 }
 
-module.exports = { calculateDetailPricing };
+module.exports = { calculateDetailPricing, detailFreightInputs, detailFreightKey };

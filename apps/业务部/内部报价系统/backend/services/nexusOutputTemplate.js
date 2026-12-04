@@ -1051,6 +1051,8 @@ function referenceMoqTiers(sales, payloads = {}) {
   return tiers.length ? [...new Set(tiers)].sort((left, right) => left - right) : fallback;
 }
 
+const { detailFreightInputs, detailFreightKey } = require('./quoteDetailPricing');
+
 function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTotalRow, total, payloads, source = {}) {
   const shipping = sales.shipping || {};
   const freightCalc = referenceFreightCalc(sales);
@@ -1070,6 +1072,8 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
     || number(moldCosts.customer_subsidy_usd) !== 0
     || number(moldCosts.prototype_fee_usd ?? moldCosts.prototype_fee_rmb) !== 0
     || (shipping.customer_supplied_products || []).some(item => number(item.amount_usd) !== 0);
+  const visibleScenarios = Array.isArray(shipping.scenarios) ? supplied : REFERENCE_FREIGHT_SCENARIOS;
+  const detailFreight = sourcePricing ? detailFreightInputs(sales, engineering) : null;
   const componentExpression = keys => {
     const cells = keys.flatMap(key => source.componentCells?.get(key) || []);
     return cells.length ? `SUM(${cells.join(',')})` : '0';
@@ -1094,19 +1098,24 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
       ['testing', '测试摊费 USD/件', number(pricing.testingShare)],
       ['supplied', '客供产品 USD/件', suppliedCharge],
     ];
+    const labelColumn = Math.max(10, 5 + visibleScenarios.length);
     fields.forEach(([key, label, value, path], index) => {
       const row = startRow + index;
-      parameters[key] = `K${row}`;
-      writeDetailCell(ws, row, 10, label, { horizontal: 'left', fill: 'FFF2F6FC' });
-      const cell = writeDetailCell(ws, row, 11, path ? value : { formula: String(value), result: value }, { numFmt: '0.0000' });
-      if (path) cell.outputPricingParameter = { dept: 'sales', path, pricingParameter: true };
+      writeDetailCell(ws, row, labelColumn, label, { horizontal: 'left', fill: 'FFF2F6FC' });
+      const cell = writeDetailCell(ws, row, labelColumn + 1, path ? value : { formula: String(value), result: value }, { numFmt: '0.0000' });
+      parameters[key] = cell.address;
+      if (path) cell.outputPricingParameter = { dept: 'sales', path, pricingParameter: true, positive: key === 'fx' };
       parameterEnd = row;
     });
   }
   const testingFee = number(moldCosts.testing_fee_usd ?? moldCosts.testing_fee_rmb);
   const hasTestingFee = testingFee > 0 && !sourcePricing;
-  const visibleScenarios = Array.isArray(shipping.scenarios) ? supplied : REFERENCE_FREIGHT_SCENARIOS;
   const definitions = visibleScenarios.map(scenario => {
+    if (detailFreight) {
+      const rate = detailFreight.rateFor(scenario);
+      return { name: text(scenario.name), key: detailFreightKey(scenario),
+        freight: rate * freightPct, lifting: rate * liftingPct };
+    }
     const key = freightScenarioKey(scenario.name) || scenario.key;
     const type = /40$/.test(key) ? '40' : /20$/.test(key) ? '20' : /10t$/.test(key) ? '10t' : '5t';
     const capacity = number(freightCalc[`cap_${type}`]);
@@ -1221,16 +1230,18 @@ function buildReferenceShippingPricing(ws, sales, engineering, startRow, costTot
     liftingRow,
     scenarioKeys: scenarios.map(item => item.key),
     scenarioResults: scenarios.map(item => ({ freight: item.freight, lifting: item.lifting })),
-    sourcePricing, parameters, beforeTaxFormulas,
+    sourcePricing, parameters, beforeTaxFormulas, detailFreight,
     customerScenario: definitions.length ? 1 : 0,
   };
 }
 
-function buildReferenceFreightCalculationPanel(ws, sales, engineering, startRow, metrics = {}) {
-  const freightCalc = referenceFreightCalc(sales);
+function buildReferenceFreightCalculationPanel(ws, sales, engineering, startRow, metrics = {}, detailFreight = null) {
+  const freightCalc = detailFreight?.freightCalc || referenceFreightCalc(sales);
   const basis = cartonShippingBasis(engineering);
-  const cuft = Math.max(number(metrics.cuft, basis.cuft), 0.01);
-  const quantity = Math.max(number(metrics.quantity, basis.quantity), 1);
+  const cuft = detailFreight?.cuft ?? Math.max(number(metrics.cuft, basis.cuft), 0.01);
+  const quantity = detailFreight?.quantity ?? Math.max(number(metrics.quantity, basis.quantity), 1);
+  const volumeRef = metrics.cuftCell && (!detailFreight || metrics.cuft === cuft);
+  const quantityRef = metrics.quantityCell && (!detailFreight || metrics.quantity === quantity);
 
   ws.mergeCells(startRow, 2, startRow, 6);
   writeDetailCell(ws, startRow, 2, '运费计算(HK$)', {
@@ -1238,9 +1249,9 @@ function buildReferenceFreightCalculationPanel(ws, sales, engineering, startRow,
   });
 
   const parameterRows = [
-    ['cuft', '1箱的CUFT：', metrics.cuftCell
+    ['cuft', '1箱的CUFT：', volumeRef
       ? { formula: metrics.cuftCell, result: cuft } : cuft, 'CUFT', '0.00'],
-    ['quantity', '1箱装的个数：', metrics.quantityCell
+    ['quantity', '1箱装的个数：', quantityRef
       ? { formula: metrics.quantityCell, result: quantity } : quantity, 'PCS', '0'],
     ['cap_10t', '10吨车：', freightCalc.cap_10t, 'CUFT', '0'],
     ['cap_5t', '5吨车：', freightCalc.cap_5t, 'CUFT', '0'],
@@ -1283,11 +1294,13 @@ function buildReferenceFreightCalculationPanel(ws, sales, engineering, startRow,
     row += 1;
 
     const boxesRow = row;
+    const volumeCell = parameterCells.cuft;
+    const volumeFormula = detailFreight ? `IF(${volumeCell}>0,${volumeCell},1)` : `MAX(${volumeCell},0.01)`;
     definitions.forEach((definition, index) => {
       const capacity = number(freightCalc[definition.capKey]);
       const cartons = Math.max(Math.round(capacity / cuft), 1);
       writeDetailCell(ws, row, 2 + index, {
-        formula: `MAX(ROUND(${parameterCells[definition.capKey]}/MAX(${parameterCells.cuft},0.01),0),1)`,
+        formula: `MAX(ROUND(${parameterCells[definition.capKey]}/${volumeFormula},0),1)`,
         result: cartons,
       }, { numFmt: '0', wrap: false });
     });
@@ -1628,7 +1641,7 @@ function buildReferenceLowerSections(ws, quote, sections, payloads, afterRow, so
   ['G', 'I'].forEach(column => { ws.getCell(`${column}${fifthValueRow}`).numFmt = '0.00%'; });
 
   const freightPanel = buildReferenceFreightCalculationPanel(
-    ws, salesPayload, payloads.engineering || {}, fifthValueRow + 2, cartonMetrics
+    ws, salesPayload, payloads.engineering || {}, fifthValueRow + 2, cartonMetrics, pricing.detailFreight
   );
 
   for (let r = fifthValueRow + 2; r <= freightPanel.endRow; r++) ws.getRow(r).eachCell(c => { c.outputDepartment = 'sales'; });

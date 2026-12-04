@@ -58,3 +58,35 @@ test('an empty assembly source does not resurrect saved assembly fees from a sum
   const rows = []; ws.eachRow(r => { if (r.getCell(2).text === '装配工') rows.push(r.number); });
   assert.deepEqual(rows, []);
 });
+
+test('all eight transport scenarios preserve independent markups and the HKD exchange rate', async () => {
+  const args = fixture();
+  const section = args.sections.find(s => s.dept === 'sales'), sales = JSON.parse(section.payload_json);
+  sales.shipping.scenarios = ['盐田40柜', '盐田20柜', '盐田10吨', '盐田5吨', '香港40柜', '香港20柜', '香港10吨', '香港5吨'].map(name => ({ name }));
+  section.payload_json = JSON.stringify(sales);
+  const expected = calculateQuoteCosts(args.quote, args.sections).detailPricing;
+  const wb = await buildOutputWorkbook(args), { ws, usd } = priceCells(wb);
+  const rates = [];
+  ws.eachRow(row => row.eachCell(cell => {
+    if (!cell.outputPricingParameter) return;
+    rates.push(cell.value);
+    if (cell.outputPricingParameter.path[1] === 'fx_hkd_usd') {
+      assert.equal(require('../backend/services/outputCellCalculation').outputCellUpdate({ value: 0 }, cell), null);
+    }
+  }));
+  assert.deepEqual(rates, [1.11, 1.15, 1.25, 7.75]);
+  close(usd.result, expected.quotedUsd);
+});
+
+test('Indonesia retains its entered freight and missing carton volume uses the detail pricing basis', async () => {
+  for (const scenario of [{name: '印尼40柜', base_rmb: 2.5}, {name: '盐田40柜'}]) {
+    const args = fixture();
+    const section = args.sections.find(s => s.dept === 'sales'), sales = JSON.parse(section.payload_json);
+    sales.shipping.scenarios = [scenario]; section.payload_json = JSON.stringify(sales);
+    const eng = args.sections.find(s => s.dept === 'engineering'), engineering = JSON.parse(eng.payload_json);
+    delete engineering.carton_calc; eng.payload_json = JSON.stringify(engineering);
+    const expected = calculateQuoteCosts(args.quote, args.sections).detailPricing;
+    const wb = await buildOutputWorkbook(args), { usd } = priceCells(wb);
+    close(usd.result, expected.quotedUsd);
+  }
+});

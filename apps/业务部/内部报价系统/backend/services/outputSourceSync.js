@@ -44,10 +44,6 @@ function setPath(target, path, value) {
   Object.defineProperty(cursor, path[path.length - 1], { value, enumerable: true, writable: true, configurable: true });
 }
 
-function getPath(target, path) {
-  return path.reduce((cursor, key) => cursor?.[key], target);
-}
-
 async function syncOutputValueToSource(db, quoteId, workbook, sheetName, address, value, actor, verification = false, parameters = null) {
   const binding = sourceFieldForOutputCell(workbook, sheetName, address);
   if (!binding || (verification && !binding.materialReference && !binding.unifiedIndonesia && !binding.sourceParameters && !binding.groupRatio && !binding.pricingParameter)) return null;
@@ -73,7 +69,7 @@ async function syncOutputValueToSource(db, quoteId, workbook, sheetName, address
       const next = result.values[field.id];
       // Preserve unchanged source expressions and replace a changed raw formula
       // together with its numeric value, so department saves cannot undo this edit.
-      if (Number(getPath(payload, field.path)) === next) continue;
+      if (field.value === next) continue;
       setPath(payload, field.path, next);
       if (field.rawPath) setPath(payload, field.rawPath, String(next));
     }

@@ -45,6 +45,7 @@ function outputCellUpdate(body, cell) {
   }
   if (!validInput(body?.value)) return null;
   const value = Number(body.value);
+  if (cell?.outputPricingParameter?.positive && value <= 0) return null;
   return Number.isFinite(value) && value >= 0 ? { value, storedValue: value, calculation: null } : null;
 }
 

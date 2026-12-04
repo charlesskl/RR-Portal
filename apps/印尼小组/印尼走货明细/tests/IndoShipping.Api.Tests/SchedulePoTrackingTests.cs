@@ -77,13 +77,47 @@ public class SchedulePoTrackingTests
     [InlineData("", "47712A")]
     public void Shared_or_unlinked_purchase_rows_are_not_silently_attributed(string orders, string code)
     {
-        var row = Assert.Single(Build(lines: [Line(orders: orders, code: code)], moves: [Move(1, 1000)]));
+        var row = Assert.Single(Build(lines: [Line(orders: orders, code: code)], moves: [Move(1, 1000)],
+            history: [Target, Target with { OrderNo = "MA-002" }, Target with { Code = "47800A" }]));
         Assert.Equal("review", row.status);
         Assert.Null(row.purchase_qty);
         Assert.Null(row.shipped_qty);
         Assert.Null(row.remaining_qty);
+        var reference = Assert.IsType<Tracking.PurchaseLineTotals>(row.reference_totals);
+        Assert.Equal(2500m, reference.purchase_qty);
+        Assert.Equal(2500m, reference.received_qty);
+        Assert.Equal(25m, reference.received_spare_qty);
         Assert.False(row.records.Single().counted);
         Assert.NotEmpty(row.issues);
+    }
+
+    [Fact]
+    public void Reference_totals_do_not_invent_missing_purchase_quantities_or_change_PO_allocations()
+    {
+        var line = new Tracking.PurchaseLine { Id = 1, PoId = 1, PoNo = "IRRIHS0443", ProductCode = "47712A",
+            OrderNos = "MA-001; MA-002", MaterialId = 7, Unit = "个", PurchaseQty = null,
+            ReceivedQty = 0, SpareQty = 5, OutboundQty = 3 };
+        var row = Assert.Single(Build(lines: [line], history: [Target, Target with { OrderNo = "MA-002" }]));
+        var reference = Assert.IsType<Tracking.PurchaseLineTotals>(row.reference_totals);
+        Assert.Null(reference.purchase_qty);
+        Assert.Equal(0, reference.received_qty);
+        Assert.Equal(5, reference.received_spare_qty);
+        Assert.Equal(3, reference.outbound_qty);
+        Assert.Null(row.purchase_qty);
+        Assert.Null(row.received_qty);
+        Assert.Null(row.shipped_qty);
+        Assert.Equal("review", row.status);
+    }
+
+    [Theory]
+    [InlineData("MA-001; MA-002", "47712A")]
+    [InlineData("MA-001", "47712A / 47800A")]
+    public void Incomplete_ownership_evidence_withholds_shared_reference_totals(string orders, string code)
+    {
+        var row = Assert.Single(Build(lines: [Line(orders: orders, code: code)]));
+        Assert.Equal("review", row.status);
+        Assert.Null(row.reference_totals);
+        Assert.Null(row.purchase_qty);
     }
 
     [Fact]
@@ -94,10 +128,13 @@ public class SchedulePoTrackingTests
         var unknown = Assert.Single(Build(lines: [Line(po: "2610000001")], history: history));
         Assert.Equal("review", unknown.status);
         Assert.Null(unknown.shipped_qty);
+        Assert.Null(unknown.reference_totals); // No quantities from another source.
         var merged = Assert.Single(Build(lines: [Line(po: "MERGED-1", source: "IRRIHS0443")], history: history));
         Assert.Equal("unshipped", merged.status);
         var customers = new[] { Target, Target with { Customer = "Spin Master" } };
-        Assert.Equal("review", Assert.Single(Build(history: customers)).status);
+        var crossCustomer = Assert.Single(Build(history: customers));
+        Assert.Equal("review", crossCustomer.status);
+        Assert.Null(crossCustomer.reference_totals); // No cross-customer aggregate disclosure.
         Assert.Empty(Build(history: [Target with { Customer = "Spin Master" }]));
     }
 

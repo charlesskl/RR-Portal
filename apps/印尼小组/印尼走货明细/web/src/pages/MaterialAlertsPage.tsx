@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Badge, Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Popover, Progress, Row, Segmented,
+  App, Badge, Button, Card, Col, DatePicker, Empty, Form, Input, InputNumber, Modal, Popover, Progress, Row, Segmented,
   Select, Space, Statistic, Switch, Table, Tag, Tooltip, Typography,
 } from 'antd'
 import {
@@ -10,6 +10,9 @@ import {
 import dayjs from 'dayjs'
 import { api } from '../api/client'
 import { getStoredSession, hasBits } from '../auth/permissions'
+import { filterTrackingMaterials, materialTrackingCategory, materialTrackingCompletion, materialTrackingSteps, trackingRangeActive,
+  type TrackingColumnFilters, type TrackingRangeField, type TrackingNumberRange } from '../utils/materialTrackingFilters'
+import { trackingHeaderFilter, TrackingNumberRangeInput } from '../components/TrackingHeaderFilter'
 
 interface TrackingAdjustment {
   required_delta?: number | null
@@ -142,6 +145,13 @@ export default function MaterialAlertsPage() {
   const [q, setQ] = useState('')
   const [scope, setScope] = useState<string>('待处理')
   const [typeScope, setTypeScope] = useState<string>('全部类型')
+  const [risks, setRisks] = useState<string[]>([])
+  const [suppliers, setSuppliers] = useState<string[]>([])
+  const [categories, setCategories] = useState<string[]>([])
+  const [steps, setSteps] = useState<string[]>([])
+  const [dueRange, setDueRange] = useState<[string, string] | null>(null)
+  const [columnFilters, setColumnFilters] = useState<TrackingColumnFilters>({})
+  const [page, setPage] = useState(1)
   const [preview, setPreview] = useState<LeadProfile[]>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -249,20 +259,41 @@ export default function MaterialAlertsPage() {
     }
   }, [data.items, data.order_count])
 
-  const filtered = useMemo(() => {
-    const keyword = q.trim().toLowerCase()
-    return (data.items || []).filter(x => {
-      if (typeScope === '外购物料' && x.tracking_type !== 'purchase') return false
-      if (typeScope === '塑胶件' && x.tracking_type !== 'plastic') return false
-      if (typeScope === '搪胶件' && x.tracking_type !== 'vinyl') return false
-      if (scope === '待处理' && x.status === 'covered') return false
-      if (scope === '已完成' && x.status !== 'covered') return false
-      if (scope === '未配置' && x.status !== 'unconfigured') return false
-      if (!keyword) return true
-      return [x.product_code, x.item_no, x.material_name, x.category, x.supplier, ...(x.order_nos || [])]
-        .some(v => String(v || '').toLowerCase().includes(keyword))
-    })
-  }, [data.items, q, scope, typeScope])
+  const filtered = useMemo(() => filterTrackingMaterials(data.items, {
+    keyword: q, scope, typeScope, risks, suppliers, categories, steps, dueFrom: dueRange?.[0], dueTo: dueRange?.[1], columns: columnFilters,
+  }), [data.items, q, scope, typeScope, risks, suppliers, categories, steps, dueRange, columnFilters])
+  const filterOptions = useMemo(() => {
+    const options = (values: string[], empty: string) => [...new Set(values)].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+      .map(value => ({ value, label: value || empty }))
+    return {
+      suppliers: options(data.items.map(row => (row.supplier || '').trim()), '未填写供应商/车间'),
+      categories: options(data.items.map(materialTrackingCategory), '未分类'),
+      steps: options(data.items.flatMap(row => materialTrackingSteps(row.workflow_status)), '未填写状态'),
+    }
+  }, [data.items])
+  useEffect(() => { setPage(1) }, [data.items, q, scope, typeScope, risks, suppliers, categories, steps, dueRange, columnFilters])
+  function clearTrackingFilters() {
+    setQ(''); setScope('全部'); setTypeScope('全部类型')
+    setRisks([]); setSuppliers([]); setCategories([]); setSteps([]); setDueRange(null); setColumnFilters({}); setPage(1)
+  }
+
+  function setColumnRange(field: TrackingRangeField, range: TrackingNumberRange) {
+    setColumnFilters(current => ({ ...current, ranges: { ...current.ranges, [field]: range } }))
+  }
+  function clearColumnRanges(fields: TrackingRangeField[]) {
+    setColumnFilters(current => ({ ...current, ranges: Object.fromEntries(Object.entries(current.ranges || {}).filter(([key]) => !fields.includes(key as TrackingRangeField))) }))
+  }
+  function numberColumnFilter(title: string, fields: [TrackingRangeField, string][]) {
+    return trackingHeaderFilter<AlertItem>(title, <>{fields.map(([field, label]) => <TrackingNumberRangeInput key={field} label={label}
+      value={columnFilters.ranges?.[field]} onChange={range => setColumnRange(field, range)} />)}</>,
+    fields.some(([field]) => trackingRangeActive(columnFilters.ranges?.[field])), () => clearColumnRanges(fields.map(([field]) => field)))
+  }
+  function dateColumnFilter(title: string, range: [string, string] | undefined, change: (value: [string, string] | undefined) => void) {
+    return trackingHeaderFilter<AlertItem>(title, <DatePicker.RangePicker aria-label={`${title}范围`} style={{ width: '100%' }}
+      value={range ? [dayjs(range[0]), dayjs(range[1])] : null}
+      onChange={dates => change(dates?.[0] && dates?.[1] ? [dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')] : undefined)} />,
+    Boolean(range), () => change(undefined))
+  }
 
   const profileRows = useMemo<ProfileMatrixRow[]>(() => {
     const grouped = new Map<string, LeadProfile[]>()
@@ -388,7 +419,7 @@ export default function MaterialAlertsPage() {
         const rawCodes = String(row[codeCol] || '').trim()
         if (!rawCodes) continue
         const productName = String(row[nameCol] || '').trim()
-        const codes = rawCodes.split(/[\/\n]+/).map(x => x.replace(/^（旧）|^\(旧\)/, '').trim()).filter(Boolean)
+        const codes = rawCodes.split(/[/\n]+/).map(x => x.replace(/^（旧）|^\(旧\)/, '').trim()).filter(Boolean)
         for (const category of categories) {
           const markerCol = headers.findIndex(x => x === category)
           const cycleCol = headers.findIndex(x => x === `${category}周期`)
@@ -450,11 +481,24 @@ export default function MaterialAlertsPage() {
 
   const columns: any[] = [
     {
-      title: '风险', dataIndex: 'status', width: 112, fixed: 'left',
+      title: '风险', key: 'risk', dataIndex: 'status', width: 132, fixed: 'left',
+      ...trackingHeaderFilter<AlertItem>('风险', <Select mode="multiple" allowClear aria-label="筛选风险" placeholder="选择风险" value={risks} style={{ width: '100%' }}
+        onChange={value => { setRisks(value); if (value.length) setScope('全部') }} options={Object.entries(statusMeta).map(([value, meta]) => ({ value, label: meta.text }))} />,
+      risks.length > 0, () => setRisks([])),
       render: (v: AlertItem['status']) => <Tag color={statusMeta[v].color}>{statusMeta[v].text}</Tag>,
     },
     {
-      title: '货号 / 物料', width: 260, fixed: 'left',
+      title: '货号 / 物料', key: 'product', width: 260, fixed: 'left',
+      ...trackingHeaderFilter<AlertItem>('货号 / 物料', <Space direction="vertical" style={{ width: '100%' }}>
+        <Input allowClear aria-label="筛选货号物料" placeholder="货号 / 物料 / 模具" value={columnFilters.productKeyword || ''}
+          onChange={event => setColumnFilters(current => ({ ...current, productKeyword: event.target.value }))} />
+        <Select mode="multiple" allowClear showSearch aria-label="筛选供应商或车间" placeholder="供应商 / 车间" value={suppliers}
+          onChange={setSuppliers} options={filterOptions.suppliers} optionFilterProp="label" style={{ width: '100%' }} />
+        <Select mode="multiple" allowClear showSearch aria-label="筛选物料类别" placeholder="物料类别" value={categories}
+          onChange={setCategories} options={filterOptions.categories} optionFilterProp="label" style={{ width: '100%' }} />
+      </Space>, Boolean(columnFilters.productKeyword?.trim() || suppliers.length || categories.length), () => {
+        setSuppliers([]); setCategories([]); setColumnFilters(current => ({ ...current, productKeyword: '' }))
+      }),
       render: (_: any, r: AlertItem) => (
         <div>
           <Space size={6}>
@@ -473,9 +517,14 @@ export default function MaterialAlertsPage() {
       ),
     },
     {
-      title: '流程 / 完成率', dataIndex: 'workflow_status', width: 225,
+      title: '流程 / 完成率', key: 'workflow', dataIndex: 'workflow_status', width: 225,
+      ...trackingHeaderFilter<AlertItem>('流程 / 完成率', <Space direction="vertical" style={{ width: '100%' }}>
+        <Select mode="multiple" allowClear showSearch aria-label="筛选流程状态" placeholder="流程状态" value={steps} onChange={setSteps}
+          options={filterOptions.steps} optionFilterProp="label" style={{ width: '100%' }} />
+        <TrackingNumberRangeInput label="完成率（%）" maximum={100} value={columnFilters.ranges?.completion} onChange={range => setColumnRange('completion', range)} />
+      </Space>, steps.length > 0 || trackingRangeActive(columnFilters.ranges?.completion), () => { setSteps([]); clearColumnRanges(['completion']) }),
       render: (v: string, r: AlertItem) => {
-        const pct = r.required_qty > 0 ? Math.max(0, Math.min(100, Math.round((r.required_qty - r.outbound_shortage_qty) / r.required_qty * 100))) : 100
+        const pct = materialTrackingCompletion(r) ?? 0
         return (
           <Space direction="vertical" size={6} style={{ width: '100%' }}>
             <Space size={[4, 4]} wrap>
@@ -503,7 +552,14 @@ export default function MaterialAlertsPage() {
       },
     },
     {
-      title: '对应订单', dataIndex: 'order_count', width: 110, align: 'center',
+      title: '对应订单', key: 'orders', dataIndex: 'order_count', width: 125, align: 'center',
+      ...trackingHeaderFilter<AlertItem>('对应订单', <Space direction="vertical" style={{ width: '100%' }}>
+        <Input allowClear aria-label="筛选对应订单号" placeholder="订单号" value={columnFilters.orderKeyword || ''}
+          onChange={event => setColumnFilters(current => ({ ...current, orderKeyword: event.target.value }))} />
+        <TrackingNumberRangeInput label="订单张数" value={columnFilters.ranges?.order_count} onChange={range => setColumnRange('order_count', range)} />
+      </Space>, Boolean(columnFilters.orderKeyword?.trim()) || trackingRangeActive(columnFilters.ranges?.order_count), () => {
+        setColumnFilters(current => ({ ...current, orderKeyword: '' })); clearColumnRanges(['order_count'])
+      }),
       render: (v: number, r: AlertItem) => (
         <Tooltip title={(r.order_nos || []).join('、') || '排期未填写订单号'}>
           <Button type="link" size="small" onClick={() => setOrderDetailItem(r)} aria-label={`查看 ${r.product_code} ${r.material_name} 对应订单`}><Badge count={v} showZero color="#1677ff" overflowCount={999} /></Button>
@@ -511,17 +567,20 @@ export default function MaterialAlertsPage() {
       ),
     },
     {
-      title: '最早接单日', dataIndex: 'accepted_date', width: 110,
+      title: '最早接单日', key: 'accepted', dataIndex: 'accepted_date', width: 130,
+      ...dateColumnFilter('最早接单日', columnFilters.acceptedRange, value => setColumnFilters(current => ({ ...current, acceptedRange: value }))),
       render: (v: string) => v || '-',
     },
     {
-      title: '周期/产能', dataIndex: 'lead_days', width: 110, align: 'right',
+      title: '周期/产能', key: 'lead', dataIndex: 'lead_days', width: 125, align: 'right',
+      ...numberColumnFilter('周期/产能', [['lead_days', '交货周期（天）'], ['capacity_per_day', '日产能']]),
       render: (v: number | undefined, r: AlertItem) => r.capacity_per_day
         ? <b>{v ? `${v} 天 + ` : ''}{numberFmt.format(r.capacity_per_day)} / 天</b>
         : v ? <b>{v} 天</b> : <Tag>待设置</Tag>,
     },
     {
-      title: '最早应交日', dataIndex: 'due_date', width: 120,
+      title: '最早应交日', key: 'due', dataIndex: 'due_date', width: 140,
+      ...dateColumnFilter('最早应交日', dueRange || undefined, value => setDueRange(value || null)),
       render: (v: string | undefined, r: AlertItem) => v ? (
         <Space direction="vertical" size={0}>
           <Typography.Text strong={r.status === 'critical'} type={r.status === 'critical' ? 'danger' : undefined}>{v}</Typography.Text>
@@ -532,15 +591,18 @@ export default function MaterialAlertsPage() {
       ) : '-',
     },
     {
-      title: '订单需求', dataIndex: 'required_qty', width: 120, align: 'right',
+      title: '订单需求', key: 'required', dataIndex: 'required_qty', width: 135, align: 'right',
+      ...numberColumnFilter('订单需求', [['required_qty', '需求数量']]),
       render: (v: number) => numberFmt.format(v),
     },
     {
-      title: '已采购/已排产', dataIndex: 'ordered_qty', width: 125, align: 'right',
+      title: '已采购/已排产', key: 'ordered', dataIndex: 'ordered_qty', width: 145, align: 'right',
+      ...numberColumnFilter('已采购/已排产', [['ordered_qty', '采购/排产数量']]),
       render: (v: number) => <span style={{ color: '#1677ff' }}>{numberFmt.format(v)}</span>,
     },
     {
-      title: '入库 / 出库 / 库存', width: 170,
+      title: '入库 / 出库 / 库存', key: 'stock', width: 190,
+      ...numberColumnFilter('入库 / 出库 / 库存', [['received_qty', '入库数量'], ['outbound_qty', '出库数量'], ['available_qty', '实际库存']]),
       render: (_: any, r: AlertItem) => (
         <Space direction="vertical" size={1} style={{ width: '100%' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -559,7 +621,8 @@ export default function MaterialAlertsPage() {
       ),
     },
     {
-      title: '欠数', width: 175,
+      title: '欠数', key: 'shortage', width: 190,
+      ...numberColumnFilter('欠数', [['purchase_shortage_qty', '采购/排产欠数'], ['receipt_shortage_qty', '入库欠数'], ['outbound_shortage_qty', '出库欠数']]),
       render: (_: any, r: AlertItem) => (
         <Space direction="vertical" size={1} style={{ width: '100%' }}>
           {[
@@ -648,6 +711,11 @@ export default function MaterialAlertsPage() {
               </Space>
               <Input.Search allowClear value={q} onChange={e => setQ(e.target.value)} placeholder="搜索货号、物料、模具、车间或订单" style={{ width: 320, maxWidth: '100%' }} />
             </div>
+            <Space wrap size={8}>
+              <Typography.Text type="secondary">点击各列表头的漏斗筛选，蓝色漏斗表示该列已有条件。</Typography.Text>
+              <Button onClick={clearTrackingFilters}>清空筛选</Button>
+              <Typography.Text type="secondary">当前显示 {filtered.length} / {data.items.length} 项；上方为当前版本全部物料统计</Typography.Text>
+            </Space>
           </Space>
         </div>
         <Table
@@ -657,7 +725,7 @@ export default function MaterialAlertsPage() {
           dataSource={filtered}
           columns={columns}
           sticky={{ offsetHeader: 47 }}
-          pagination={{ defaultPageSize: 30, showSizeChanger: true, showTotal: total => `共 ${total} 项物料` }}
+          pagination={{ current: page, onChange: setPage, defaultPageSize: 30, showSizeChanger: true, showTotal: total => `共 ${total} 项物料` }}
           scroll={{ x: 1600 }}
           locale={{ emptyText: <Empty description="当前筛选条件下没有物料" /> }}
           expandable={{

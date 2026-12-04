@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
-import { trackingQuantity } from './SchedulePoTrackingDrawer'
+import { TrackingQuantityCell, trackingQuantity } from './SchedulePoTrackingDrawer'
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn() } }))
 
@@ -91,6 +93,17 @@ it('keeps unknown quantities distinct from true zero and preserves fractional pu
   expect(trackingQuantity(0)).toBe('0')
   expect(trackingQuantity(1500)).toBe('1,500')
   expect(trackingQuantity(0.1256)).toBe('0.1256')
+})
+
+it('shows known purchase-line totals as labelled reference without claiming they belong to this PO', () => {
+  const html = renderToStaticMarkup(createElement(TrackingQuantityCell, { quantity: null, reference: 2500, referenceSpare: 25 }))
+  expect(html).toContain('—'); expect(html).toContain('采购明细合计 2,500'); expect(html).toContain('另有备品 25')
+  const allocated = renderToStaticMarkup(createElement(TrackingQuantityCell, { quantity: 100, reference: 2500 }))
+  expect(allocated).toContain('100'); expect(allocated).not.toContain('采购明细合计')
+  const zero = renderToStaticMarkup(createElement(TrackingQuantityCell, { quantity: null, reference: 0 }))
+  expect(zero).toContain('采购明细合计 0')
+  const unknown = renderToStaticMarkup(createElement(TrackingQuantityCell, { quantity: null, reference: null }))
+  expect(unknown).toContain('—'); expect(unknown).not.toContain('采购明细合计')
 })
 
 it('the real schedule PO button passes the exact selected PO, SKU and source to tracking', () => {

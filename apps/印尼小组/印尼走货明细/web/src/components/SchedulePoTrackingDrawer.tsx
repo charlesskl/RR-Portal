@@ -16,6 +16,7 @@ export interface TrackingMaterial {
   outbound_qty: number | null; shipped_qty: number | null; shipped_spare_qty: number | null
   pending_qty: number | null; pending_spare_qty: number | null; remaining_qty: number | null
   status: string; issues: string[]; records: TrackingRecord[]
+  reference_totals?: { purchase_qty: number | null; received_qty: number; received_spare_qty: number; outbound_qty: number } | null
 }
 export interface PoTracking {
   schedule_id: number; customer: string; order_no: string; code: string; source: string
@@ -39,6 +40,17 @@ const withSpares = (quantity: number | null, spare: number | null) => <>
   <div>{trackingQuantity(quantity)}</div>
   {spare != null && spare > 0 && <Typography.Text type="secondary">另有备品 {trackingQuantity(spare)}</Typography.Text>}
 </>
+
+export function TrackingQuantityCell({ quantity, spare = null, reference, referenceSpare = null }: {
+  quantity: number | null; spare?: number | null; reference?: number | null; referenceSpare?: number | null
+}) {
+  return <>{withSpares(quantity, spare)}
+    {quantity == null && reference != null && <div style={{ fontSize: 12, color: '#666' }}>
+      采购明细合计 {trackingQuantity(reference)}
+      {referenceSpare != null && referenceSpare > 0 && <div>另有备品 {trackingQuantity(referenceSpare)}</div>}
+    </div>}
+  </>
+}
 
 export default function SchedulePoTrackingDrawer({ scheduleId, selection, onClose }: {
   scheduleId: number; selection: TrackingSelection | null; onClose: () => void
@@ -74,7 +86,7 @@ export default function SchedulePoTrackingDrawer({ scheduleId, selection, onClos
       {material.issues.length > 0 && <Alert type="warning" showIcon message="这些数量尚不能准确归属本 PO"
         description={<ul>{[...new Set(material.issues)].map(issue => <li key={issue}>{issue}</li>)}</ul>} />}
       <Typography.Text type="secondary">
-        采购明细 #{material.po_item_id} · 关联排期 PO：{material.linked_order_nos || '未关联'} · 累计出库（含备品）：{trackingQuantity(material.outbound_qty)} {unitName(material.unit)}
+        采购明细 #{material.po_item_id} · 关联排期 PO：{material.linked_order_nos || '未关联'} · 采购明细累计出库（含备品）：{trackingQuantity(material.outbound_qty ?? material.reference_totals?.outbound_qty)} {unitName(material.unit)}
       </Typography.Text>
       <Table<TrackingRecord> rowKey="shipment_item_id" size="small" pagination={false} dataSource={material.records}
         locale={{ emptyText: '尚无货柜分配记录' }} scroll={{ x: 1150 }} columns={[
@@ -114,7 +126,7 @@ export default function SchedulePoTrackingDrawer({ scheduleId, selection, onClos
         <Tag color="success">已走齐 {data.completed_count} 项</Tag><Tag color="processing">未走齐 {data.outstanding_count} 项</Tag>
         {data.review_count > 0 && <Tag color="warning">待核对 / 分配 {data.review_count} 项</Tag>}
       </Space>
-      {data.review_count > 0 && <Alert type="warning" showIcon message="部分明细的归属或数量待核对；以“—”显示，不按 0 或已走齐处理。展开物料可查看原因和参考货柜记录。" />}
+      {data.review_count > 0 && <Alert type="warning" showIcon message="已找到采购单；部分明细的归属或数量待核对。“—”表示本 PO 数量待确认；灰字“采购明细合计”为整条采购明细的实际累计数量，不是本 PO 的分配量。展开物料可查看原因及参考货柜记录。" />}
       <Typography.Text type="secondary">
         数量按采购单位列示，不跨单位合计。已出运、已到港计入已走货；已装箱计入待出运，仍包含在还需走货中。
         正品与备品按已入库正品优先分配；先分配已出运，再分配待出运，草稿不参与。
@@ -133,12 +145,16 @@ export default function SchedulePoTrackingDrawer({ scheduleId, selection, onClos
             {material.source_po_no && material.source_po_no !== material.po_no && <div><Typography.Text type="secondary">原单 {material.source_po_no}</Typography.Text></div>}
             <div><Typography.Text type="secondary">{material.supplier || '未填供应商'}</Typography.Text></div></> },
           { title: '单位', dataIndex: 'unit', width: 65, render: unitName },
-          { title: '采购量（正品）', dataIndex: 'purchase_qty', align: 'right', width: 110, render: trackingQuantity },
-          { title: '已到货', align: 'right', width: 115, render: (_, material) => withSpares(material.received_qty, material.received_spare_qty) },
+          { title: '采购量（正品）', align: 'right', width: 150, render: (_, material) => <TrackingQuantityCell quantity={material.purchase_qty} reference={material.reference_totals?.purchase_qty} /> },
+          { title: '已到货', align: 'right', width: 150, render: (_, material) => <TrackingQuantityCell quantity={material.received_qty} spare={material.received_spare_qty}
+            reference={material.reference_totals?.received_qty} referenceSpare={material.reference_totals?.received_spare_qty} /> },
           { title: '已走货', align: 'right', width: 115, render: (_, material) => withSpares(material.shipped_qty, material.shipped_spare_qty) },
           { title: '待出运', align: 'right', width: 115, render: (_, material) => withSpares(material.pending_qty, material.pending_spare_qty) },
           { title: '还需走货（正品）', dataIndex: 'remaining_qty', align: 'right', width: 125, render: trackingQuantity },
-          { title: '状态', dataIndex: 'status', width: 130, fixed: 'right', render: statusTag },
+          { title: '状态 / 待核对原因', width: 240, fixed: 'right', render: (_, material) => <>
+            {statusTag(material.status)}
+            {material.status === 'review' && <div style={{ marginTop: 4, fontSize: 12 }}><Typography.Text type="warning">{[...new Set(material.issues)].join('；')}</Typography.Text></div>}
+          </> },
         ]} />
     </Space>}
   </Drawer>

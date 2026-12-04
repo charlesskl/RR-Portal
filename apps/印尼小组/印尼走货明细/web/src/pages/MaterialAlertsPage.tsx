@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Badge, Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Popover, Progress, Row, Segmented,
+  App, Badge, Button, Card, Col, DatePicker, Empty, Form, Input, InputNumber, Modal, Popover, Progress, Row, Segmented,
   Select, Space, Statistic, Switch, Table, Tag, Tooltip, Typography,
 } from 'antd'
 import {
@@ -10,6 +10,7 @@ import {
 import dayjs from 'dayjs'
 import { api } from '../api/client'
 import { getStoredSession, hasBits } from '../auth/permissions'
+import { filterTrackingMaterials, materialTrackingCategory, materialTrackingSteps } from '../utils/materialTrackingFilters'
 
 interface TrackingAdjustment {
   required_delta?: number | null
@@ -142,6 +143,12 @@ export default function MaterialAlertsPage() {
   const [q, setQ] = useState('')
   const [scope, setScope] = useState<string>('待处理')
   const [typeScope, setTypeScope] = useState<string>('全部类型')
+  const [risks, setRisks] = useState<string[]>([])
+  const [suppliers, setSuppliers] = useState<string[]>([])
+  const [categories, setCategories] = useState<string[]>([])
+  const [steps, setSteps] = useState<string[]>([])
+  const [dueRange, setDueRange] = useState<[string, string] | null>(null)
+  const [page, setPage] = useState(1)
   const [preview, setPreview] = useState<LeadProfile[]>([])
   const [previewOpen, setPreviewOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -249,20 +256,23 @@ export default function MaterialAlertsPage() {
     }
   }, [data.items, data.order_count])
 
-  const filtered = useMemo(() => {
-    const keyword = q.trim().toLowerCase()
-    return (data.items || []).filter(x => {
-      if (typeScope === '外购物料' && x.tracking_type !== 'purchase') return false
-      if (typeScope === '塑胶件' && x.tracking_type !== 'plastic') return false
-      if (typeScope === '搪胶件' && x.tracking_type !== 'vinyl') return false
-      if (scope === '待处理' && x.status === 'covered') return false
-      if (scope === '已完成' && x.status !== 'covered') return false
-      if (scope === '未配置' && x.status !== 'unconfigured') return false
-      if (!keyword) return true
-      return [x.product_code, x.item_no, x.material_name, x.category, x.supplier, ...(x.order_nos || [])]
-        .some(v => String(v || '').toLowerCase().includes(keyword))
-    })
-  }, [data.items, q, scope, typeScope])
+  const filtered = useMemo(() => filterTrackingMaterials(data.items, {
+    keyword: q, scope, typeScope, risks, suppliers, categories, steps, dueFrom: dueRange?.[0], dueTo: dueRange?.[1],
+  }), [data.items, q, scope, typeScope, risks, suppliers, categories, steps, dueRange])
+  const filterOptions = useMemo(() => {
+    const options = (values: string[], empty: string) => [...new Set(values)].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+      .map(value => ({ value, label: value || empty }))
+    return {
+      suppliers: options(data.items.map(row => (row.supplier || '').trim()), '未填写供应商/车间'),
+      categories: options(data.items.map(materialTrackingCategory), '未分类'),
+      steps: options(data.items.flatMap(row => materialTrackingSteps(row.workflow_status)), '未填写状态'),
+    }
+  }, [data.items])
+  useEffect(() => { setPage(1) }, [data.items, q, scope, typeScope, risks, suppliers, categories, steps, dueRange])
+  function clearTrackingFilters() {
+    setQ(''); setScope('全部'); setTypeScope('全部类型')
+    setRisks([]); setSuppliers([]); setCategories([]); setSteps([]); setDueRange(null); setPage(1)
+  }
 
   const profileRows = useMemo<ProfileMatrixRow[]>(() => {
     const grouped = new Map<string, LeadProfile[]>()
@@ -388,7 +398,7 @@ export default function MaterialAlertsPage() {
         const rawCodes = String(row[codeCol] || '').trim()
         if (!rawCodes) continue
         const productName = String(row[nameCol] || '').trim()
-        const codes = rawCodes.split(/[\/\n]+/).map(x => x.replace(/^（旧）|^\(旧\)/, '').trim()).filter(Boolean)
+        const codes = rawCodes.split(/[/\n]+/).map(x => x.replace(/^（旧）|^\(旧\)/, '').trim()).filter(Boolean)
         for (const category of categories) {
           const markerCol = headers.findIndex(x => x === category)
           const cycleCol = headers.findIndex(x => x === `${category}周期`)
@@ -648,6 +658,22 @@ export default function MaterialAlertsPage() {
               </Space>
               <Input.Search allowClear value={q} onChange={e => setQ(e.target.value)} placeholder="搜索货号、物料、模具、车间或订单" style={{ width: 320, maxWidth: '100%' }} />
             </div>
+            <Space wrap size={8}>
+              <Select mode="multiple" allowClear aria-label="筛选风险" placeholder="风险（可多选）" value={risks}
+                onChange={value => { setRisks(value); if (value.length) setScope('全部') }} style={{ minWidth: 170, maxWidth: 300 }} maxTagCount="responsive"
+                options={Object.entries(statusMeta).map(([value, meta]) => ({ value, label: meta.text }))} />
+              <Select mode="multiple" allowClear showSearch aria-label="筛选供应商或车间" placeholder="供应商 / 车间" value={suppliers}
+                onChange={setSuppliers} options={filterOptions.suppliers} optionFilterProp="label" style={{ minWidth: 220, maxWidth: 360 }} maxTagCount="responsive" />
+              <Select mode="multiple" allowClear showSearch aria-label="筛选物料类别" placeholder="物料类别" value={categories}
+                onChange={setCategories} options={filterOptions.categories} optionFilterProp="label" style={{ minWidth: 150, maxWidth: 260 }} maxTagCount="responsive" />
+              <Select mode="multiple" allowClear showSearch aria-label="筛选流程状态" placeholder="流程状态" value={steps}
+                onChange={setSteps} options={filterOptions.steps} optionFilterProp="label" style={{ minWidth: 180, maxWidth: 300 }} maxTagCount="responsive" />
+              <DatePicker.RangePicker aria-label="筛选最早应交日期" placeholder={['应交开始日期', '应交结束日期']}
+                value={dueRange ? [dayjs(dueRange[0]), dayjs(dueRange[1])] : null}
+                onChange={dates => setDueRange(dates?.[0] && dates?.[1] ? [dates[0].format('YYYY-MM-DD'), dates[1].format('YYYY-MM-DD')] : null)} />
+              <Button onClick={clearTrackingFilters}>清空筛选</Button>
+              <Typography.Text type="secondary">当前显示 {filtered.length} / {data.items.length} 项；上方为当前版本全部物料统计</Typography.Text>
+            </Space>
           </Space>
         </div>
         <Table
@@ -657,7 +683,7 @@ export default function MaterialAlertsPage() {
           dataSource={filtered}
           columns={columns}
           sticky={{ offsetHeader: 47 }}
-          pagination={{ defaultPageSize: 30, showSizeChanger: true, showTotal: total => `共 ${total} 项物料` }}
+          pagination={{ current: page, onChange: setPage, defaultPageSize: 30, showSizeChanger: true, showTotal: total => `共 ${total} 项物料` }}
           scroll={{ x: 1600 }}
           locale={{ emptyText: <Empty description="当前筛选条件下没有物料" /> }}
           expandable={{

@@ -82,8 +82,28 @@ public class SchedulePoTrackingTests
         Assert.Null(row.purchase_qty);
         Assert.Null(row.shipped_qty);
         Assert.Null(row.remaining_qty);
+        Assert.Equal(2500m, row.reference_totals.purchase_qty);
+        Assert.Equal(2500m, row.reference_totals.received_qty);
+        Assert.Equal(25m, row.reference_totals.received_spare_qty);
         Assert.False(row.records.Single().counted);
         Assert.NotEmpty(row.issues);
+    }
+
+    [Fact]
+    public void Reference_totals_do_not_invent_missing_purchase_quantities_or_change_PO_allocations()
+    {
+        var line = new Tracking.PurchaseLine { Id = 1, PoId = 1, PoNo = "IRRIHS0443", ProductCode = "47712A",
+            OrderNos = "MA-001; MA-002", MaterialId = 7, Unit = "个", PurchaseQty = null,
+            ReceivedQty = 0, SpareQty = 5, OutboundQty = 3 };
+        var row = Assert.Single(Build(lines: [line]));
+        Assert.Null(row.reference_totals.purchase_qty);
+        Assert.Equal(0, row.reference_totals.received_qty);
+        Assert.Equal(5, row.reference_totals.received_spare_qty);
+        Assert.Equal(3, row.reference_totals.outbound_qty);
+        Assert.Null(row.purchase_qty);
+        Assert.Null(row.received_qty);
+        Assert.Null(row.shipped_qty);
+        Assert.Equal("review", row.status);
     }
 
     [Fact]

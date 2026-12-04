@@ -104,6 +104,12 @@ public sealed class SchedulePoTrackingIntegrationTests
         var shared = await View(controller);
         Assert.Equal(JsonValueKind.Null, shared.GetProperty("materials")[0].GetProperty("purchase_qty").ValueKind);
         Assert.Equal(1, shared.GetProperty("review_count").GetInt32());
+        var reference = shared.GetProperty("materials")[0].GetProperty("reference_totals");
+        Assert.Equal(2500m, reference.GetProperty("purchase_qty").GetDecimal());
+        Assert.Equal(2500m, reference.GetProperty("received_qty").GetDecimal());
+        Assert.Equal(25m, reference.GetProperty("received_spare_qty").GetDecimal());
+        Assert.Equal(2525m, reference.GetProperty("outbound_qty").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, shared.GetProperty("materials")[0].GetProperty("shipped_qty").ValueKind);
     });
 
     [Fact]

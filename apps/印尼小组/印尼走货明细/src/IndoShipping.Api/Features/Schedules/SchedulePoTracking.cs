@@ -81,9 +81,20 @@ public static class SchedulePoTracking
         public decimal? pending_qty { get; set; }
         public decimal? pending_spare_qty { get; set; }
         public decimal? remaining_qty { get; set; }
+        public PurchaseLineTotals reference_totals { get; init; } = new();
         public string status { get; set; } = "review";
         public List<string> issues { get; init; } = [];
         public List<Record> records { get; init; } = [];
+    }
+
+    // Known totals of the entire purchase line, never an allocation to the
+    // selected schedule PO. Keep these visible when the allocation is unresolved.
+    public sealed class PurchaseLineTotals
+    {
+        public decimal? purchase_qty { get; init; }
+        public decimal received_qty { get; init; }
+        public decimal received_spare_qty { get; init; }
+        public decimal outbound_qty { get; init; }
     }
 
     static string Key(string? value) => (value ?? "").Trim().ToUpperInvariant();
@@ -139,6 +150,11 @@ public static class SchedulePoTracking
                 unit = line.Unit, linked_order_nos = line.OrderNos,
                 purchase_qty = assigned ? line.PurchaseQty : null, received_qty = assigned ? line.ReceivedQty : null,
                 received_spare_qty = assigned ? line.SpareQty : null, outbound_qty = assigned ? line.OutboundQty : null,
+                reference_totals = new PurchaseLineTotals
+                {
+                    purchase_qty = line.PurchaseQty, received_qty = line.ReceivedQty,
+                    received_spare_qty = line.SpareQty, outbound_qty = line.OutboundQty,
+                },
                 issues = associationIssues,
             };
             var aliases = new[] { line.PoNo, line.SourcePoNo }.Select(Key).Where(v => v.Length > 0).ToHashSet();

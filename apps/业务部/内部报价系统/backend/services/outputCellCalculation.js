@@ -20,6 +20,11 @@ function calculatedValue(calculation) {
 
 function outputCellUpdate(body, cell) {
   const original = cell?.outputCalculation;
+  if (original?.kind === 'source-parameters') {
+    const result = require('../../frontend/department-cost-parameters').validate(original, body?.parameters);
+    return result ? { value: result.value, storedValue: result.value,
+      calculation: null, sourceParameters: result.values } : null;
+  }
   if (body?.calculation && original?.kind === 'unit-quantity') {
     if (!validInput(body.calculation.quantity) || !validInput(body.calculation.unit_price ?? body.calculation.unitPrice)) return null;
     const calculation = {
@@ -40,6 +45,7 @@ function outputCellUpdate(body, cell) {
   }
   if (!validInput(body?.value)) return null;
   const value = Number(body.value);
+  if (cell?.outputPricingParameter?.positive && value <= 0) return null;
   return Number.isFinite(value) && value >= 0 ? { value, storedValue: value, calculation: null } : null;
 }
 

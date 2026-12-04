@@ -3,7 +3,7 @@
 const state = {
   data: null, activeSheet: 0, matches: [], matchIndex: -1, zoom: 85,
   selectedCell: null, pendingAddress: '', saving: false, cartonEditor: null, formulaEditor: null,
-  unitQuantityEditor: null,
+  unitQuantityEditor: null, departmentEditor: null,
 };
 const searchParams = new URLSearchParams(location.search);
 const quoteId = searchParams.get('id');
@@ -84,6 +84,7 @@ function resetCellInspector() {
   state.cartonEditor = null;
   state.formulaEditor = null;
   state.unitQuantityEditor = null;
+  state.departmentEditor = null;
 }
 
 const SOURCE_DEPARTMENTS = {
@@ -515,9 +516,50 @@ function updateCartonCalculationPreview() {
   editor.calculatedValue = unitPrice;
 }
 
+function readDepartmentParameters() {
+  return Object.fromEntries([...document.querySelectorAll('.department-source-input')]
+    .map(input => [input.dataset.parameter, input.value]));
+}
+
+function updateDepartmentCalculationPreview() {
+  const model = state.departmentEditor;
+  const result = DepartmentCostParameters.validate(model, readDepartmentParameters());
+  element('department-result').textContent = result ? formatCalculationNumber(result.value) : '请输入有效参数';
+  element('department-substitution').textContent = result
+    ? `${DepartmentCostParameters.substitution(model.expression, result.values)} = ${formatCalculationNumber(result.value)}` : '';
+  element('source-edit-value').value = result ? String(result.value) : '';
+  element('source-edit-final-value').textContent = result ? formatCalculationNumber(result.value) : '—';
+}
+
 function renderSourceCalculation(cell) {
   const container = element('source-calculation');
   const stepsElement = element('source-calculation-steps');
+  state.departmentEditor = cell.calculation?.kind === 'source-parameters' ? cell.calculation : null;
+  if (state.departmentEditor) {
+    state.cartonEditor = state.unitQuantityEditor = state.formulaEditor = null;
+    container.hidden = false;
+    const model = state.departmentEditor;
+    const groups = [...new Set(model.fields.map(field => field.group))];
+    stepsElement.innerHTML = groups.map(group => `
+      <fieldset class="carton-input-group formula-input-group">
+        <legend>${escapeHtml(group)}</legend>
+        <div class="formula-input-grid">${model.fields.filter(field => field.group === group).map(field => `
+          <label class="formula-input-card">
+            <span class="formula-input-name">${escapeHtml(field.label)}</span>
+            <input class="department-source-input" data-parameter="${escapeHtml(field.id)}" type="number"
+              step="any" min="${escapeHtml(field.min ?? 0)}" value="${escapeHtml(field.value)}" />
+          </label>`).join('')}</div>
+      </fieldset>`).join('') + `
+      <div class="calculation-divider">实时计算</div>
+      <div class="calculation-step">
+        <div class="calculation-step-heading"><span>每件费用 HKD</span><span id="department-result" class="calculation-step-result"></span></div>
+        <div class="calculation-step-description">${escapeHtml(model.description)}</div>
+        <div id="department-substitution" class="calculation-step-substitution"></div>
+      </div>`;
+    document.querySelectorAll('.department-source-input').forEach(input => input.addEventListener('input', updateDepartmentCalculationPreview));
+    updateDepartmentCalculationPreview();
+    return;
+  }
   const model = cartonCalculationModel(cell);
   state.cartonEditor = model;
   state.unitQuantityEditor = model ? null : unitQuantityCalculationModel(cell);
@@ -627,29 +669,32 @@ function openSourceEditor() {
   element('source-edit-help').classList.remove('error');
   renderSourceCalculation(cell);
   const readOnlyOutput = !state.data?.can_edit_output;
-  const calculatedEditor = state.cartonEditor || state.unitQuantityEditor || state.formulaEditor;
+  const calculatedEditor = state.cartonEditor || state.unitQuantityEditor || state.formulaEditor || state.departmentEditor;
   element('source-edit-value').readOnly = readOnlyOutput || Boolean(calculatedEditor);
-  element('source-value-label').hidden = Boolean(state.unitQuantityEditor);
+  element('source-value-label').hidden = Boolean(state.unitQuantityEditor || state.departmentEditor);
   element('source-edit-help').textContent = readOnlyOutput
     ? '当前核价明细为只读预览；这里展示该数值的来源、公式和代入结果。需要修改时请返回对应核价部门。'
+    : state.departmentEditor
+      ? '修改上方工序参数并保存后，将同步到来源部门，重算相关费用、小计和利润；该部门需重新审核。'
     : state.unitQuantityEditor
       ? '修改用量或单价后，系统会按上方公式重算该项金额、小计、直接成本和利润。'
       : state.formulaEditor || state.cartonEditor
       ? '修改上方原始参数并保存后，系统会按计算链重新计算当前结果、小计、直接成本和利润。'
       : '“对应数值”是当前报价采用的结果。修改保存后，会重新计算小计、直接成本和利润。';
   const sourceFields = state.cartonEditor?.fields || state.formulaEditor?.fields || [];
-  document.querySelectorAll('.formula-source-input,.carton-source-input,#unit-quantity-value,#unit-price-value').forEach(input => {
+  document.querySelectorAll('.department-source-input,.formula-source-input,.carton-source-input,#unit-quantity-value,#unit-price-value').forEach(input => {
     const field = sourceFields.find(f => f.cell.address === input.dataset.address);
     input.disabled = readOnlyOutput || (field ? !field.cell.editable : !cell.editable);
   });
   element('source-reset-cell').hidden = readOnlyOutput || (!cell.overridden && !sourceFields.some(field => field.cell.overridden));
-  element('source-save-cell').hidden = readOnlyOutput || (calculatedEditor && !state.unitQuantityEditor && !sourceFields.some(f=>f.cell.editable));
+  element('source-save-cell').hidden = readOnlyOutput || (state.departmentEditor ? !cell.editable : (calculatedEditor && !state.unitQuantityEditor && !sourceFields.some(f=>f.cell.editable)));
   const dialog = element('source-edit-dialog');
   dialog.classList.toggle('source-edit-dialog-expanded', Boolean(calculatedEditor));
   dialog.showModal();
   dialog.scrollTop = 0;
   dialog.querySelector('.source-edit-body').scrollTop = 0;
-  const firstInput = state.unitQuantityEditor ? element('unit-quantity-value') : element('source-edit-value');
+  const firstInput = state.departmentEditor ? dialog.querySelector('.department-source-input')
+    : state.unitQuantityEditor ? element('unit-quantity-value') : element('source-edit-value');
   firstInput.focus({ preventScroll: true });
   firstInput.select();
 }
@@ -698,7 +743,8 @@ function showCellInspector(target, cell) {
   document.querySelectorAll('#sheet-canvas td.cell-selected').forEach(selected => selected.classList.remove('cell-selected'));
   target.classList.add('cell-selected');
   element('selected-address').textContent = cell.address;
-  const hasStructuredCalculation = cell.calculation?.kind === 'unit-quantity';
+  const hasDepartmentParameters = cell.calculation?.kind === 'source-parameters';
+  const hasStructuredCalculation = cell.calculation?.kind === 'unit-quantity' || hasDepartmentParameters;
   const canEdit = Boolean(state.data.can_edit_output && cell.editable && !cell.formula && !hasStructuredCalculation);
   const canOpenSource = Boolean((state.data.can_edit_output && cell.editable) || cell.formula);
   const editor = element('selected-formula');
@@ -711,6 +757,7 @@ function showCellInspector(target, cell) {
   element('source-edit-cell').hidden = !canOpenSource;
   element('source-edit-cell').textContent = cell.formula
     ? (state.data.can_edit_output ? '计算与参数' : '查看计算')
+    : hasDepartmentParameters ? '工序与计算参数'
     : hasStructuredCalculation
       ? '用量与单价'
     : canEdit
@@ -719,7 +766,9 @@ function showCellInspector(target, cell) {
   const status = element('cell-edit-status');
   status.hidden = !canEdit && !hasStructuredCalculation;
   status.className = 'cell-edit-status';
-  status.textContent = hasStructuredCalculation
+  status.textContent = hasDepartmentParameters
+    ? '打开“工序与计算参数”，可修改原始人数、产量或工序数量和单价，并同步到来源部门。'
+    : hasStructuredCalculation
     ? `打开“修改用量与单价”后，系统会自动计算 ${cell.address} 及相关小计和利润。`
     : canEdit
     ? `修改 ${cell.address} 后按 Enter 或点击“保存并联动”，相关公式、小计和利润会重新计算。`
@@ -764,6 +813,7 @@ function renderSheet() {
       const editable = Boolean(state.data.can_edit_output && cell.editable && !cell.formula);
       const className = `${editable ? 'cell-editable' : ''}${cell.overridden ? ' cell-overridden' : ''}`.trim();
       const titleText = cell.formula ? `公式：${cell.formula}`
+        : cell.calculation?.kind === 'source-parameters' ? '双击修改工序与计算参数'
         : cell.calculation?.kind === 'unit-quantity' ? '双击修改用量与单价'
           : editable ? '双击或在上方公式栏修改数值' : '';
       const title = titleText ? ` title="${escapeHtml(titleText)}"` : '';
@@ -906,12 +956,44 @@ async function saveSourceEditor() {
   const editor = state.cartonEditor;
   const unitEditor = state.unitQuantityEditor;
   const formulaEditor = state.formulaEditor;
-  if (!editor && !unitEditor && !formulaEditor) {
+  const departmentEditor = state.departmentEditor;
+  if (!editor && !unitEditor && !formulaEditor && !departmentEditor) {
     element('selected-formula').value = element('source-edit-value').value;
     if (await saveSelectedCell()) element('source-edit-dialog').close();
     return;
   }
   if (state.saving) return;
+  if (departmentEditor) {
+    const result = DepartmentCostParameters.validate(departmentEditor, readDepartmentParameters());
+    if (!result) {
+      element('source-edit-help').textContent = '请输入有效的非负参数；班组数须大于 0，日产量须至少为 1。';
+      element('source-edit-help').classList.add('error');
+      return;
+    }
+    state.saving = true;
+    element('source-save-cell').disabled = true;
+    element('source-reset-cell').disabled = true;
+    element('source-edit-help').classList.remove('error');
+    element('source-edit-help').textContent = '正在保存工序参数并同步来源部门…';
+    try {
+      await api(outputCellApiPath(), { method: 'PUT', body: JSON.stringify({
+        sheet_name: state.data.sheets[state.activeSheet].name,
+        cell_address: state.selectedCell.address, parameters: result.values,
+      }) });
+      state.pendingAddress = state.selectedCell.address;
+      element('source-edit-dialog').close();
+      await loadOutput();
+      showEditStatus('工序参数已保存并同步到来源部门，相关费用、小计和利润已重算；该部门需重新审核。');
+    } catch (error) {
+      element('source-edit-help').textContent = error.message;
+      element('source-edit-help').classList.add('error');
+    } finally {
+      state.saving = false;
+      element('source-save-cell').disabled = false;
+      element('source-reset-cell').disabled = false;
+    }
+    return;
+  }
   if (unitEditor) {
     const quantity = Number(element('unit-quantity-value').value);
     const unitPrice = Number(element('unit-price-value').value);

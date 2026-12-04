@@ -655,7 +655,7 @@ async function mutateVerificationOutputCell(req, res, remove = false, heldVersio
           .run(versionId, sheetName, address, JSON.stringify(boundOverride(workbook, sheetName, address, update.storedValue, department)), actorName(req.user));
       }
       if (!remove) await buildOutputWorkbook({quote:{...quote,version:version.label || quote.version},sections,overrides:await loadVerificationOutputOverrides(versionId)});
-      if (!remove) await require('../services/outputSourceSync').syncOutputValueToSource(db, versionId, workbook, sheetName, address, update.value, actorName(req.user), true);
+      if (!remove) await require('../services/outputSourceSync').syncOutputValueToSource(db, versionId, workbook, sheetName, address, update.value, actorName(req.user), true, update.sourceParameters);
       if (!remove) await buildOutputWorkbook({quote:{...quote,version:version.label || quote.version},sections:await db.prepare('SELECT * FROM quote_verification_sections WHERE version_id=?').all(versionId),overrides:await loadVerificationOutputOverrides(versionId)});
       await db.prepare(`UPDATE quote_verification_sections SET status='filled', filled_by=?,
         filled_at=?, reviewed_by=NULL, reviewed_at=NULL, review_comment=NULL WHERE id=?`)
@@ -671,6 +671,8 @@ async function mutateVerificationOutputCell(req, res, remove = false, heldVersio
           review_reopened: section.status === 'approved', previous_reviewed_by: section.reviewed_by, previous_reviewed_at: section.reviewed_at,
           ...(remove ? {} : {
             value: update.value,
+            ...(update.sourceParameters ? { source_parameters: update.sourceParameters,
+              previous_parameters: Object.fromEntries(workbook.getWorksheet(sheetName).getCell(address).outputCalculation.fields.map(field => [field.id, field.value])) } : {}),
             ...(update.calculation ? { calculation: {
               quantity: update.calculation.quantity, unit_price: update.calculation.unitPrice,
             } } : {}),

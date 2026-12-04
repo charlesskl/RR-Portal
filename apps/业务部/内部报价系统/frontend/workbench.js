@@ -5946,6 +5946,7 @@ function renderAssembly(host, payload, canEdit, onChange, fxRmbHkd) {
       <small class="muted">人工/PCS = 基数 × 人数 × 小组 ÷ 该组生产量</small>
     </div>
     <div id="wb-asm-summary"></div>
+    <div id="wb-asm-saved-labor"></div>
 
     <h3 style="margin-top:24px">七、组装人工 — 排拉工序（按产品分组）</h3>
     ${canEdit ? `<div style="display:flex;gap:10px;align-items:center;margin-bottom:10px">
@@ -5975,17 +5976,23 @@ function renderAssembly(host, payload, canEdit, onChange, fxRmbHkd) {
     if (!sumHost) return;
     const base = num(payload.assembly_base_rate);
     const stdTime = num(payload.assembly_std_time);
-    const rowFor = (g, type) => {
+    const rowFor = (g, type, groups) => {
       const team = num(g.team ?? 1) || 1;
       const people = (g.steps || []).reduce((s, x) => s + num(x.count), 0);
       const total = (g.steps || []).reduce((s, x) => s + base * num(x.count) * team / Math.max(num(g.qty), 1), 0);
-      return { group: g, type, product: g.product || '未命名', qty: num(g.qty), team, people, total: total * (g.cost_mode === 'average' ? num(g.usage ?? 1) : 1) };
+      return { group: g, type, product: g.product || '未命名', qty: num(g.qty), team, people, total: total * assemblyGroupFactor(g, groups) };
     };
-    const asm = (payload.assembly_step_groups || []).map(g => rowFor(g, '组装'));
-    const pkg = (payload.packaging_step_groups || []).map(g => rowFor(g, '包装/混装'));
+    const asm = (payload.assembly_step_groups || []).map(g => rowFor(g, '组装', payload.assembly_step_groups));
+    const pkg = (payload.packaging_step_groups || []).map(g => rowFor(g, '包装/混装', payload.packaging_step_groups));
     const all = asm.concat(pkg);
-    const asmTotal = assemblyGroupsTotal(payload.assembly_step_groups, base);
-    const pkgTotal = assemblyGroupsTotal(payload.packaging_step_groups, base);
+    const savedAsm = (payload.assembly_labor || []).reduce((total, row) => total + num(row.qty) * num(row.unit_price), 0);
+    const savedPkg = (payload.packaging_labor || []).reduce((total, row) => total + num(row.qty) * num(row.unit_price), 0);
+    const savedRows = [
+      ...(payload.assembly_labor || []).map(row => ({ row, type: '已存组装人工' })),
+      ...(payload.packaging_labor || []).map(row => ({ row, type: '已存包装人工' })),
+    ];
+    const asmTotal = assemblyGroupsTotal(payload.assembly_step_groups, base) + savedAsm;
+    const pkgTotal = assemblyGroupsTotal(payload.packaging_step_groups, base) + savedPkg;
     const grand = asmTotal + pkgTotal;
     sumHost.innerHTML = `
       <p class="muted">参与配比平均：按用量加权，合计＝Σ（人工单价 × 用量）÷参与平均的总用量；直接累加项另加。</p><div style="overflow-x:auto"><table class="wb-table" style="min-width:1200px">
@@ -5995,9 +6002,10 @@ function renderAssembly(host, payload, canEdit, onChange, fxRmbHkd) {
           <td>${r.group.cost_mode !== 'average' ? '—' : canEdit ? `<input data-assembly-summary="usage" data-row="${index}" aria-label="${escapeHtml(r.product)} 用量" type="number" min="0" step="any" value="${r.group.usage ?? 1}" style="width:76px">` : formatNum(r.group.usage ?? 1)}</td>
           <td>${canEdit ? `<select data-assembly-summary="cost_mode" data-row="${index}" aria-label="${escapeHtml(r.product)} 计算方式"><option value="direct" ${r.group.cost_mode !== 'average' ? 'selected' : ''}>直接累加</option><option value="average" ${r.group.cost_mode === 'average' ? 'selected' : ''}>参与配比平均</option></select>` : (r.group.cost_mode === 'average' ? '参与配比平均' : '直接累加')}</td>
           <td style="font-weight:600;color:#0369a1">${formatNum(r.total)}</td></tr>`).join('')
-            : `<tr><td colspan="10" class="ro" style="text-align:center;color:#9ca3af;padding:14px">暂无数据，下方导入排拉工序表或新增产品组</td></tr>`}
-          ${asm.length ? `<tr class="hi"><td colspan="9" style="text-align:right">组装人工 合计</td><td style="font-weight:700">${formatNum(asmTotal)}</td></tr>` : ''}
-          ${pkg.length ? `<tr class="hi"><td colspan="9" style="text-align:right">包装/混装人工 合计</td><td style="font-weight:700">${formatNum(pkgTotal)}</td></tr>` : ''}
+            : !savedRows.length ? `<tr><td colspan="10" class="ro" style="text-align:center;color:#9ca3af;padding:14px">暂无数据，下方导入排拉工序表或新增产品组</td></tr>` : ''}
+          ${savedRows.map(({row, type}) => `<tr><td>${type}</td><td>${escapeHtml(row.name || '未命名')}</td><td colspan="5">${escapeHtml(row.notes || row.note || '已保存的单价与用量')}</td><td>${formatNum(row.qty)}</td><td>用量 × 单价 ${formatNum(row.unit_price)} HKD</td><td>${formatNum(num(row.qty) * num(row.unit_price))}</td></tr>`).join('')}
+          ${asm.length || payload.assembly_labor.length ? `<tr class="hi"><td colspan="9" style="text-align:right">组装人工 合计（排拉＋已存人工）</td><td style="font-weight:700">${formatNum(asmTotal)}</td></tr>` : ''}
+          ${pkg.length || payload.packaging_labor.length ? `<tr class="hi"><td colspan="9" style="text-align:right">包装/混装人工 合计（排拉＋已存人工）</td><td style="font-weight:700">${formatNum(pkgTotal)}</td></tr>` : ''}
           <tr class="hi"><td colspan="9" style="text-align:right;color:#16a34a">所有产品 合计（配比平均＋直接累加） 人工/PCS</td><td style="font-weight:800;color:#16a34a">${formatNum(grand)} HKD</td></tr>
         </tbody>
       </table></div>`;
@@ -6016,6 +6024,26 @@ function renderAssembly(host, payload, canEdit, onChange, fxRmbHkd) {
       input.oninput = () => input.setCustomValidity('');
     });
   };
+
+  const savedLaborHost = host.querySelector('#wb-asm-saved-labor');
+  if (payload.assembly_labor.length || payload.packaging_labor.length) {
+    savedLaborHost.innerHTML = `<h3>已存装配 / 包装人工</h3>
+      <p class="muted">以下是已保存或历史导入的用量和单价，已计入上方总表及汇总与输出。排拉工序为空不代表这些费用为零。</p>
+      <h4>组装人工</h4><div id="wb-asm-saved-assembly"></div>
+      <h4>包装 / 混装人工</h4><div id="wb-asm-saved-packaging"></div>`;
+    const columns = [
+      { key: 'name', label: '项目' },
+      { key: 'qty', label: '用量', type: 'number' },
+      { key: 'unit_price', label: '人工单价 HKD', type: 'number' },
+      { key: 'amount', label: '金额 HKD/件', readonly: true, calc: row => num(row.qty) * num(row.unit_price) },
+      { key: 'notes', label: '来源 / 备注' },
+    ];
+    for (const [id, rows] of [['wb-asm-saved-assembly', payload.assembly_labor], ['wb-asm-saved-packaging', payload.packaging_labor]]) {
+      renderTable(host.querySelector('#' + id), columns, rows, {
+        readonly: !canEdit, onChange: () => { onChange(); paintSummary(); },
+      });
+    }
+  }
 
   const renderGroups = () => {
     const groupsHost = host.querySelector('#wb-asm-groups');
@@ -6069,7 +6097,7 @@ function renderAssembly(host, payload, canEdit, onChange, fxRmbHkd) {
       groupsHost.appendChild(card);
     });
     host.querySelector('#wb-asm-grand').innerHTML = `
-      <div class="labor-total" style="margin-top:10px"><span>所有产品 合计 人工/PCS</span><span style="font-weight:700;color:#16a34a">${formatNum(grand)} HKD</span></div>
+      <div class="labor-total" style="margin-top:10px"><span>排拉工序 合计 人工/PCS（已存人工见总表）</span><span style="font-weight:700;color:#16a34a">${formatNum(grand)} HKD</span></div>
     `;
     paintSummary();
 
@@ -6283,7 +6311,7 @@ function renderAssembly(host, payload, canEdit, onChange, fxRmbHkd) {
       groupsHost.appendChild(card);
     });
     host.querySelector('#wb-pkg-grand').innerHTML = `
-      <div class="labor-total" style="margin-top:10px"><span>所有产品 合计 人工/PCS</span><span style="font-weight:700;color:#16a34a">${formatNum(grand)} HKD</span></div>
+      <div class="labor-total" style="margin-top:10px"><span>排拉工序 合计 人工/PCS（已存人工见总表）</span><span style="font-weight:700;color:#16a34a">${formatNum(grand)} HKD</span></div>
     `;
     paintSummary();
     if (!canEdit) return;

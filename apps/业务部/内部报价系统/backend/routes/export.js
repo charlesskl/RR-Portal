@@ -140,7 +140,7 @@ const saveQuoteOutputCell = async (req, res) => {
       value_json = excluded.value_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
     .run(id, sheetName, address, JSON.stringify(boundOverride(workbook, sheetName, address, storedValue, sourceDepartment)), req.user.name);
   await buildOutputWorkbook({quote, sections, overrides: await loadOutputOverrides(id)});
-  await syncOutputValueToSource(db, id, workbook, sheetName, address, value, req.user.name);
+  await syncOutputValueToSource(db, id, workbook, sheetName, address, value, req.user.name, false, update.sourceParameters);
   await buildOutputWorkbook({quote, sections:await loadOutputSections(id), overrides:await loadOutputOverrides(id)});
   if (!isFrozen) {
     await db.prepare(`UPDATE quote_sections SET
@@ -154,6 +154,8 @@ const saveQuoteOutputCell = async (req, res) => {
     VALUES (?, ?, ?, 'output_edit', ?)`)
     .run(id, sourceDepartment, req.user.name, JSON.stringify({
       sheet_name: sheetName, cell_address: address, value,
+      ...(update.sourceParameters ? { source_parameters: update.sourceParameters,
+        previous_parameters: Object.fromEntries(targetCell.outputCalculation.fields.map(field => [field.id, field.value])) } : {}),
       ...(update.calculation ? { calculation: {
         quantity: update.calculation.quantity, unit_price: update.calculation.unitPrice,
       } } : {}),

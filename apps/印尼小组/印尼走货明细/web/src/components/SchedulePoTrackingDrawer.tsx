@@ -16,7 +16,7 @@ export interface TrackingMaterial {
   outbound_qty: number | null; shipped_qty: number | null; shipped_spare_qty: number | null
   pending_qty: number | null; pending_spare_qty: number | null; remaining_qty: number | null
   status: string; issues: string[]; records: TrackingRecord[]
-  reference_totals?: { purchase_qty: number | null; received_qty: number; received_spare_qty: number; outbound_qty: number }
+  reference_totals?: { purchase_qty: number | null; received_qty: number; received_spare_qty: number; outbound_qty: number } | null
 }
 export interface PoTracking {
   schedule_id: number; customer: string; order_no: string; code: string; source: string

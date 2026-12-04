@@ -81,7 +81,7 @@ public static class SchedulePoTracking
         public decimal? pending_qty { get; set; }
         public decimal? pending_spare_qty { get; set; }
         public decimal? remaining_qty { get; set; }
-        public PurchaseLineTotals reference_totals { get; init; } = new();
+        public PurchaseLineTotals? reference_totals { get; init; }
         public string status { get; set; } = "review";
         public List<string> issues { get; init; } = [];
         public List<Record> records { get; init; } = [];
@@ -150,11 +150,11 @@ public static class SchedulePoTracking
                 unit = line.Unit, linked_order_nos = line.OrderNos,
                 purchase_qty = assigned ? line.PurchaseQty : null, received_qty = assigned ? line.ReceivedQty : null,
                 received_spare_qty = assigned ? line.SpareQty : null, outbound_qty = assigned ? line.OutboundQty : null,
-                reference_totals = new PurchaseLineTotals
+                reference_totals = owners.Count == 1 ? new PurchaseLineTotals
                 {
                     purchase_qty = line.PurchaseQty, received_qty = line.ReceivedQty,
                     received_spare_qty = line.SpareQty, outbound_qty = line.OutboundQty,
-                },
+                } : null,
                 issues = associationIssues,
             };
             var aliases = new[] { line.PoNo, line.SourcePoNo }.Select(Key).Where(v => v.Length > 0).ToHashSet();

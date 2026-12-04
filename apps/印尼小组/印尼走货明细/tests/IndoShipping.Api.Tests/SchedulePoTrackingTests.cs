@@ -82,9 +82,10 @@ public class SchedulePoTrackingTests
         Assert.Null(row.purchase_qty);
         Assert.Null(row.shipped_qty);
         Assert.Null(row.remaining_qty);
-        Assert.Equal(2500m, row.reference_totals.purchase_qty);
-        Assert.Equal(2500m, row.reference_totals.received_qty);
-        Assert.Equal(25m, row.reference_totals.received_spare_qty);
+        var reference = Assert.IsType<Tracking.PurchaseLineTotals>(row.reference_totals);
+        Assert.Equal(2500m, reference.purchase_qty);
+        Assert.Equal(2500m, reference.received_qty);
+        Assert.Equal(25m, reference.received_spare_qty);
         Assert.False(row.records.Single().counted);
         Assert.NotEmpty(row.issues);
     }
@@ -96,10 +97,11 @@ public class SchedulePoTrackingTests
             OrderNos = "MA-001; MA-002", MaterialId = 7, Unit = "个", PurchaseQty = null,
             ReceivedQty = 0, SpareQty = 5, OutboundQty = 3 };
         var row = Assert.Single(Build(lines: [line]));
-        Assert.Null(row.reference_totals.purchase_qty);
-        Assert.Equal(0, row.reference_totals.received_qty);
-        Assert.Equal(5, row.reference_totals.received_spare_qty);
-        Assert.Equal(3, row.reference_totals.outbound_qty);
+        var reference = Assert.IsType<Tracking.PurchaseLineTotals>(row.reference_totals);
+        Assert.Null(reference.purchase_qty);
+        Assert.Equal(0, reference.received_qty);
+        Assert.Equal(5, reference.received_spare_qty);
+        Assert.Equal(3, reference.outbound_qty);
         Assert.Null(row.purchase_qty);
         Assert.Null(row.received_qty);
         Assert.Null(row.shipped_qty);
@@ -114,10 +116,13 @@ public class SchedulePoTrackingTests
         var unknown = Assert.Single(Build(lines: [Line(po: "2610000001")], history: history));
         Assert.Equal("review", unknown.status);
         Assert.Null(unknown.shipped_qty);
+        Assert.Null(unknown.reference_totals); // No quantities from another source.
         var merged = Assert.Single(Build(lines: [Line(po: "MERGED-1", source: "IRRIHS0443")], history: history));
         Assert.Equal("unshipped", merged.status);
         var customers = new[] { Target, Target with { Customer = "Spin Master" } };
-        Assert.Equal("review", Assert.Single(Build(history: customers)).status);
+        var crossCustomer = Assert.Single(Build(history: customers));
+        Assert.Equal("review", crossCustomer.status);
+        Assert.Null(crossCustomer.reference_totals); // No cross-customer aggregate disclosure.
         Assert.Empty(Build(history: [Target with { Customer = "Spin Master" }]));
     }
 

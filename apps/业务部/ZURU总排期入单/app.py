@@ -11,7 +11,7 @@ from flask import Flask, render_template, request, jsonify, send_file
 from werkzeug.utils import secure_filename
 from werkzeug.middleware.proxy_fix import ProxyFix
 from excel_po_parser import ExcelPOParser
-from master_schedule import write_orders, lookup_schedule_info
+from master_schedule import write_orders, lookup_schedule_info, is_walmart_customer
 from generate_yellow_summary import generate_summary, generate_summary_excel
 from schedule_reconcile import reconcile_schedules, CACHE_FILE
 
@@ -538,9 +538,10 @@ def _filter_ignored(orders):
         ignored_count = {}
         for ln in od.get('lines', []):
             sku = ln.get('sku_spec') or ln.get('sku', '')
-            num_m = re.match(r'^(\d+)', str(sku).strip())
-            prefix = num_m.group(1).upper() if num_m else ''
-            if prefix and prefix in ignore_set:
+            prefix = next((item for item in sorted(ignore_set)
+                           if re.search(r'(?<!\d)' + re.escape(item) + r'(?!\d)',
+                                        str(sku).upper())), '')
+            if prefix:
                 ignored_count[prefix] = ignored_count.get(prefix, 0) + 1
                 continue
             kept_lines.append(ln)
@@ -614,8 +615,9 @@ def update_dual_map():
     cleaned = {}
     for raw_key, raw_value in items.items():
         key = str(raw_key).strip()
-        if not key.isdigit() or len(key) > 20:
-            return jsonify({'error': f'货号前缀必须是纯数字: {key[:40]}'}), 400
+        key = key.upper()
+        if not re.fullmatch(r'(?:\d{1,20}|MEC\d{1,12})', key):
+            return jsonify({'error': f'货号前缀必须是数字或 MEC 加数字: {key[:40]}'}), 400
         if not isinstance(raw_value, dict):
             return jsonify({'error': f'{key} 的映射格式不正确'}), 400
         targets = raw_value.get('targets')
@@ -697,7 +699,7 @@ def master_schedule_upload():
         if ext not in ('.xlsx', '.xls'):
             continue
         safe_name = secure_filename(f.filename) or f'po_{datetime.now().strftime("%H%M%S%f")}{ext}'
-        path = os.path.join(app.config['UPLOAD_FOLDER'], safe_name)
+        path = _unique_upload_path(app.config['UPLOAD_FOLDER'], safe_name)
         f.save(path)
         saved.append((safe_name, path))
 
@@ -732,6 +734,12 @@ def master_schedule_upload():
     data_warnings = []
     for od in orders:
         fname = od.get('filename', '')
+        data_warnings.extend(od.get('header_fallback_notes', []))
+        if is_walmart_customer(od.get('customer')):
+            for cpo in sorted({str(ln.get('customer_po') or '').strip()
+                               for ln in od.get('lines', [])}):
+                if not re.fullmatch(r'\d{10}', cpo):
+                    data_warnings.append(f'{fname}: 沃尔玛客PO {cpo or "(空)"} 不是10位数字，请核对邮件；系统未自动补号')
         for ln in od.get('lines', []):
             sku = ln.get('sku_spec') or ln.get('sku', '')
             qty = ln.get('qty', 0) or 0

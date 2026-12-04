@@ -1,17 +1,17 @@
 # -*- coding: utf-8 -*-
 """PO PDF完整解析 v4 - 不漏行 + 取消单检测 + 异常分类"""
-import os, re, logging
+import os, re, logging, json
 try:
     import pdfplumber
 except ImportError:
-    pdfplumber = None  # 云端不需要PDF解析，Excel PO解析器仅用静态方法
+    pdfplumber = None
 
 
 def _normalize_date(s):
     """将各种日期格式统一为YYYY-MM-DD"""
     if not s:
         return ''
-    s = str(s).strip().replace('/', '-')
+    s = str(s).strip().replace('/', '-').replace('.', '-')
     m = re.match(r'(\d{4})-(\d{1,2})-(\d{1,2})', s)
     if m:
         return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
@@ -73,35 +73,47 @@ class PDFParser:
 
         # PO号：支持多种格式
         po = (f(r'ZURU\s+Inc\s+PO#[:\s]*(\d{10})') or
-              f(r'PO#[:\s]*(4500\d{6})') or
+              f(r'PO#[:\s]*([45]\d{9})') or
               f(r'Purchase\s+Order[:\s#]*(\d{10})') or
-              f(r'PO\s+Number[:\s]*(4\d{9})') or
-              f(r'PO[:\s]*#?\s*(4500\d{6})') or
-              f(r'Order\s+No\.?[:\s]*(4500\d{6})'))
+              f(r'PO\s+Number[:\s]*([45]\d{9})') or
+              f(r'PO[:\s]*#?\s*([45]\d{9})') or
+              f(r'Order\s+No\.?[:\s]*([45]\d{9})'))
         dest_raw = (f(r'Destination\s+Country[:\s]*(.+?)(?:\s{2,}|\n)') or
                     f(r'Ship\s+To\s+Country[:\s]*(.+?)(?:\s{2,}|\n)') or
                     f(r'Destination[:\s]*(.+?)(?:\s{2,}|\n)'))
+        # 过滤误捕获：Destination Country值为空时，正则会抓到下一个字段标签
+        # （如"From:"、"Payment"），与Excel解析器的过滤逻辑一致
+        if dest_raw and re.match(
+                r'^(?:From|Ship|Contact|Sales|Loading|Supplier|Buyer|To|Port|Payment|Customer)\b',
+                dest_raw, re.I):
+            dest_raw = ''
         # 支持YYYY-MM-DD和DD-MM-YYYY/MM-DD-YYYY两种日期格式
-        ship_date = (f(r'Shipment\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Shipment\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                     f(r'Ship\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Ship\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                     f(r'Delivery\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Delivery\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                     f(r'ETD[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'ETD[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                     f(r'Required\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                     f(r'Required\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})'))
+        ship_date = (f(r'Shipment\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Shipment\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                     f(r'Ship\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Ship\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                     f(r'Delivery\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Delivery\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                     f(r'ETD[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'ETD[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                     f(r'Required\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                     f(r'Required\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})'))
         customer = (f(r'Customer\s+Name[:\s]*(.+?)(?:\s{2,}|Payment|Loading|Shipment|\n)') or
                     f(r'Sold\s+To[:\s]*(.+?)(?:\s{2,}|Payment|Loading|Shipment|\n)') or
                     f(r'Bill\s+To[:\s]*(.+?)(?:\s{2,}|Payment|Loading|Shipment|\n)') or
                     f(r'Buyer[:\s]*(.+?)(?:\s{2,}|Payment|Loading|Shipment|\n)'))
-        po_date_raw = (f(r'(?<![a-zA-Z])Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                       f(r'(?<![a-zA-Z])Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                       f(r'PO\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                       f(r'PO\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})') or
-                       f(r'Order\s+Date[:\s]*(\d{4}[-/]\d{1,2}[-/]\d{1,2})') or
-                       f(r'Order\s+Date[:\s]*(\d{1,2}[-/]\d{1,2}[-/]\d{4})'))
+        # 过滤误捕获：Customer Name值为空时，正则会抓到下一个字段标签
+        # （如"Payment Terms: 30天付款"），与_clean_cpo_header的过滤逻辑一致
+        if customer and re.match(
+                r'^(?:Payment|Loading|Shipment|Ship|Destination|Supplier|From|To|Customer|Att)\b',
+                customer.strip(), re.I):
+            customer = ''
+        po_date_raw = (f(r'(?<![a-zA-Z])Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                       f(r'(?<![a-zA-Z])Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                       f(r'PO\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                       f(r'PO\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})') or
+                       f(r'Order\s+Date[:\s]*(\d{4}[-/.]\d{1,2}[-/.]\d{1,2})') or
+                       f(r'Order\s+Date[:\s]*(\d{1,2}[-/.]\d{1,2}[-/.]\d{4})'))
         return {
             'po_number': po,
             'po_date': _normalize_date(po_date_raw),
@@ -161,13 +173,15 @@ class PDFParser:
 
     @staticmethod
     def _is_std_product(line):
-        """判断是否是STD PRODUCT子行（混装箱散件）
-        识别模式：含STD的SPEC、或price=0且SPEC含PRODUCT/PRODCC等变体"""
+        """判断是否是STD PRODUCT / DUMMY子行（混装箱散件）
+        识别模式：含STD或DUMMY的SPEC、或price=0且SPEC含PRODUCT/PRODCC等变体"""
         spec = (line.get('sku_spec') or '').upper().replace('\n', ' ')
         name = (line.get('name') or '').upper()
         if 'STD' in spec:
             return True
         # price=0 + SPEC含PRODUCT/PRODCC等变体（如77772-PRODCC1-PRODUCT）
+        if 'DUMMY' in spec:
+            return True
         if line.get('price', 1) == 0 and line.get('total_usd', 1) == 0:
             if 'PRODUCT' in spec or 'PRODCC' in spec:
                 return True
@@ -283,6 +297,16 @@ class PDFParser:
         result = []
         mixed_groups_info = []
 
+        # 预加载手动混装映射
+        _map_file = os.path.join(os.path.dirname(__file__), 'data', 'mixed_carton_map.json')
+        _mixed_map = {}
+        if os.path.isfile(_map_file):
+            try:
+                with open(_map_file, 'r', encoding='utf-8') as _f:
+                    _mixed_map = json.load(_f)
+            except Exception:
+                pass
+
         for i, line in enumerate(lines):
             if i in general_skip:
                 continue
@@ -300,17 +324,23 @@ class PDFParser:
                 # === MEC父行（有价格+有STD组件）→ 拆分为各组件独立行 ===
                 components = std_by_lineno[line_no]
                 carton_count = line.get('qty', 0)
-                suffix = ''
-                spec_parts = sku_spec.split('-')
-                for p in spec_parts[1:]:
-                    if re.match(r'S\d+', p, re.I):
-                        suffix = f'-{p}'
-                        break
+                # 从sku_spec提取base之后的全部后缀（含年份+S编号）
+                # 例: MB212-2025-S001 → after_base="-2025-S001"
+                #     MEC123-S001     → after_base="-S001"
+                if sku_spec.upper().startswith(base.upper() + '-'):
+                    after_base = sku_spec[len(base):]
+                else:
+                    after_base = ''
+                    spec_parts = sku_spec.split('-')
+                    for p in spec_parts[1:]:
+                        if re.match(r'S\d+', p, re.I):
+                            after_base = f'-{p}'
+                            break
 
                 group_comps = []
                 for comp in components:
                     new_line = dict(line)
-                    comp_sku = f"{base}-{comp['sku']}{suffix}"
+                    comp_sku = f"{base}-{comp['sku']}{after_base}"
                     new_line['sku'] = comp_sku
                     new_line['sku_spec'] = comp_sku
                     new_line['item_code'] = comp['sku']
@@ -400,14 +430,56 @@ class PDFParser:
                             'customer_po': line.get('customer_po', ''),
                         })
                 else:
-                    result.append(line)
+                    # 手动混装映射
+                    _manual_comps = _mixed_map.get(base, [])
+
+                    if _manual_comps and price > 0:
+                        # 手动映射拆分：与MEC拆分逻辑一致
+                        carton_count = qty
+                        # 提取后缀（如 -S001）
+                        if sku_spec.upper().startswith(base.upper() + '-'):
+                            after_base = sku_spec[len(base):]
+                        else:
+                            after_base = ''
+                            spec_parts = sku_spec.split('-')
+                            for p in spec_parts[1:]:
+                                if re.match(r'S\d+', p, re.I):
+                                    after_base = f'-{p}'
+                                    break
+
+                        group_comps = []
+                        for comp_sku in _manual_comps:
+                            new_line = dict(line)
+                            full_sku = f"{base}-{comp_sku}{after_base}"
+                            new_line['sku'] = full_sku
+                            new_line['sku_spec'] = full_sku
+                            new_line['item_code'] = comp_sku
+                            new_line['carton_count'] = carton_count
+                            new_line['is_mixed_carton'] = True
+                            new_line['needs_user_confirmation'] = True
+                            new_line['mixed_parent_sku'] = sku_spec
+                            result.append(new_line)
+                            group_comps.append({'sku': full_sku, 'qty': qty})
+                            logging.info(f'[手动混装] {sku_spec} -> {full_sku} (箱数={carton_count})')
+
+                        if group_comps:
+                            mixed_groups_info.append({
+                                'line_no': line_no,
+                                'parent_sku': sku_spec,
+                                'type': 'manual_mixed_split',
+                                'components': group_comps,
+                                'customer_po': line.get('customer_po', ''),
+                            })
+                    else:
+                        result.append(line)
 
         self._mixed_groups_info = mixed_groups_info
         return result
 
     # 卡板货号（SLB/SLD/SLT/SK/MTQ）识别正则
-    _PALLET_MAIN_RE = re.compile(r'^(?:\d+(?:SLB|SLD|SLT|SK)\d*|MTQ\d+)(?:-(?!P\d)|$)', re.I)
-    _PALLET_PART_RE = re.compile(r'^(?:\d+(?:SLB|SLD|SLT|SK)\d*|MTQ\d+)-P\d', re.I)
+    # 兼容新旧两种格式：77843SLB-S002（旧）、77843Q1-SLB-S002 / 9574-SLB-S001（新）
+    _PALLET_MAIN_RE = re.compile(r'^(?:\d+(?:[A-Z0-9]*-)?(?:SLB|SLD|SLT|SK)\d*|MTQ\d+)(?:-(?!P\d)|$)', re.I)
+    _PALLET_PART_RE = re.compile(r'^(?:\d+(?:[A-Z0-9]*-)?(?:SLB|SLD|SLT|SK)\d*|MTQ\d+)-P\d', re.I)
 
     def _resolve_pallet_groups(self, lines):
         """卡板货号合并：同Line下 MAIN + Px零件 + PRODUCT 合并为一条
@@ -684,7 +756,7 @@ class PDFParser:
             # delivery: 紧随barcode的日期
             if idx < n and row[idx]:
                 v = str(row[idx]).strip()
-                if re.search(r'\d+[-/]\d+[-/]\d+', v):
+                if re.search(r'\d+[-/.]\d+[-/.]\d+', v):
                     cm['delivery'] = idx
                     idx += 1
             # price: 小数（单价）
@@ -706,7 +778,7 @@ class PDFParser:
         if barcode_idx is None:
             for j in range(n):
                 c = row[j]
-                if c and re.search(r'\d{1,4}[-/]\d{1,2}[-/]\d{1,4}', str(c).strip()):
+                if c and re.search(r'\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}', str(c).strip()):
                     cm['delivery'] = j
                     # delivery之前一列可能是barcode（可能为空），delivery之后是price、qty
                     idx = j + 1
@@ -950,8 +1022,10 @@ class PDFParser:
         'usa': '美国', 'u.s.a': '美国', 'u.s.a.': '美国',
         'uk': '英国', 'great britain': '英国',
         'uae': '阿联酋', 'united arab emirates': '阿联酋',
-        'russia': '俄罗斯', 'russian fed': '俄罗斯', 'russian fed.': '俄罗斯',
-        'russian federation': '俄罗斯',
+        'utd.arab emir': '阿联酋', 'utdarab emir': '阿联酋',
+        'russia': '俄罗斯',
+        'russian fed': '俄罗斯联邦', 'russian fed.': '俄罗斯联邦',
+        'russian federation': '俄罗斯联邦',
         'korea': '韩国', 'south korea': '韩国',
         'czech republic': '捷克', 'czechia': '捷克',
         'hong kong': '香港', 'taiwan': '台湾',
@@ -960,20 +1034,21 @@ class PDFParser:
         'ivory coast': '科特迪瓦', "cote d'ivoire": '科特迪瓦',
         'viet nam': '越南',
         'slovak republic': '斯洛伐克',
+        'turkey': '土耳其', 'türkiye': '土耳其',
         # babel返回的正式名→惯用简称
-        '阿拉伯联合酋长国': '阿联酋', '俄罗斯联邦': '俄罗斯',
+        '阿拉伯联合酋长国': '阿联酋',
         '大韩民国': '韩国', '朝鲜': '朝鲜',
     }
     # pycountry+babel 翻译缓存（类级别，进程内只初始化一次）
     _babel_locale = None
-    _dep_warned = False
+    _dep_warned = False  # pycountry/babel 缺失告警只打一次
     _country_cache = {}
 
     def _country(self, c):
         if not c: return ''
         import re as _re
         raw = _re.sub(r'[\n\r]+', ' ', str(c)).strip()
-        # 取逗号前段、去尾点、规范空格
+        # 取逗号前段、去尾点、规范空格（Excel单元格可能含多空格如"United  Kingdom"）
         lookup = _re.sub(r'\s+', ' ', raw.split(',')[0].strip()).rstrip('.').strip()
         cl = lookup.lower()
 
@@ -1020,8 +1095,11 @@ class PDFParser:
                     PDFParser._country_cache[cl] = cn
                     return cn
         except ImportError:
+            # 缺 pycountry/babel 时只能降级成输出英文原名。
+            # 这种降级很难被发现（不报错，只是国家没翻译），所以显式告警一次。
             if not PDFParser._dep_warned:
                 PDFParser._dep_warned = True
+                import logging
                 logging.warning(
                     '[国家翻译] 未安装 pycountry/babel，国家名将保持英文原样。'
                     '请执行: pip install -r requirements.txt')

@@ -126,14 +126,25 @@ def _expand_dual_items(lines):
     result = []
     for ln in lines:
         sku_spec = ln.get('sku_spec', '') or ln.get('sku', '')
-        base = re.match(r'(\d+)', str(sku_spec).strip())
+        _sku_s = str(sku_spec).strip().upper()
+        # 提取数字前缀（如77896）和完整前缀（如MEC426，去掉-S00x及后续）
+        base = re.match(r'(\d+)', _sku_s)
         base_num = base.group(1) if base else ''
+        full_prefix = re.match(r'([A-Z]*\d+[A-Z]*)', _sku_s)
+        full_key = full_prefix.group(1) if full_prefix else ''
         cfg = dual_map.get(base_num) if base_num else None
+        if not cfg and full_key:
+            cfg = dual_map.get(full_key)
         if not cfg:
             result.append(ln)
             continue
         targets = cfg.get('targets', [])
         mode = cfg.get('mode', 'none')
+        # 已含任意系列号则跳过（PO文件已预展开，避免重复插入）
+        if any(t in _sku_s for t in targets):
+            logging.info(f'[双排期跳过] {sku_spec} 已含系列号，不再展开')
+            result.append(ln)
+            continue
         for series in targets:
             new_ln = dict(ln)
             new_item = _insert_series(sku_spec, series, mode)
@@ -172,13 +183,11 @@ _HY_PREFIXES = {'15746','15749','15751','15754','15755','15760',
 
 
 def _is_fuggler(sku):
-    """判断是否Fuggler系列（157开头 或 125160/125169）"""
+    """判断是否Fuggler系列（含157开头货号段），验货期-2天
+    组合货号（MEC494-157131-S001、MSLD227-157135-S001）也算：
+    157段需为独立数字段（前后不紧邻数字），防误伤如915760、1571234"""
     s = re.sub(r'[\s\n]+', '', str(sku or '')).upper()
-    base = re.match(r'(\d+)', s)
-    if not base:
-        return False
-    num = base.group(1)
-    return num.startswith('157') or num.startswith('125160') or num.startswith('125169')
+    return bool(re.search(r'(?<!\d)157\d{2,3}(?!\d)', s))
 
 
 def _is_hy(sku):
@@ -229,12 +238,16 @@ def _date_serial(dt):
 def _build_index(filepath):
     """用openpyxl只读扫描总排期，建立：
     1. (PO+货号+line_no)→行号 的匹配索引
-    2. 货号基础码→中文名 的中文名索引（取最后出现的，即最新）
+    2. 中文名索引：完整货号→中文名 + 基础码→中文名(最多出现的)
     Returns: index_dict, cn_name_dict, max_row
     """
     import openpyxl
+    from collections import Counter
     index = {}       # (po, item_upper, sku_line) → row
-    cn_names = {}    # item_base_upper → cn_name（取最后出现的）
+    f_rows = {}      # (po, sku_line) → [(row, item_upper)]，PO+行号跨货号格式兜底用
+    cn_names = {}    # 完整货号/基础码 → cn_name
+    _cn_base_counter = {}  # 基础码 → Counter({中文名: 出现次数})
+    two_key_count = {}  # (po, item) → 出现次数，用于判断二元组是否唯一
     max_row = 1
     try:
         wb = openpyxl.load_workbook(filepath, data_only=True, read_only=True)
@@ -246,8 +259,15 @@ def _build_index(filepath):
         if not ws:
             ws = wb[wb.sheetnames[0]]
 
+        _empty_streak = 0  # 连续空行计数，超过500行提前终止（避免扫描100万空行）
         for row in ws.iter_rows(min_row=2, max_col=30):
-            r = row[0].row
+            try:
+                r = row[0].row
+            except AttributeError:
+                _empty_streak += 1
+                if _empty_streak > 500:
+                    break
+                continue  # EmptyCell无row属性，跳过空行
             if r > max_row:
                 max_row = r
             po_val = _normalize_po(row[COL['po'] - 1].value)
@@ -255,18 +275,41 @@ def _build_index(filepath):
             sku_line = str(row[COL['sku_line'] - 1].value or '').strip()
             cn_val = str(row[COL['cn_name'] - 1].value or '').strip()
 
+            if not po_val and not item_val:
+                _empty_streak += 1
+                if _empty_streak > 500:
+                    logging.info(f'[总排期索引] 连续{_empty_streak}空行，提前终止于row={r}')
+                    break
             if po_val and item_val:
+                _empty_streak = 0  # 有数据，重置计数
                 key = (po_val, item_val, sku_line)
                 index[key] = r
                 key2 = (po_val, item_val)
+                two_key_count[key2] = two_key_count.get(key2, 0) + 1
                 if key2 not in index:
                     index[key2] = r
+                if sku_line:
+                    f_rows.setdefault((po_val, sku_line), []).append((r, item_val))
 
-            # 中文名索引：按货号基础码存最后出现的有效中文名
+            # 中文名索引：按完整货号精确存储 + 基础码统计出现次数
             if item_val and cn_val and any('\u4e00' <= c <= '\u9fff' for c in cn_val):
+                cn_names[item_val] = cn_val  # 完整货号精确匹配
                 base = _item_base(item_val)
                 if base:
-                    cn_names[base] = cn_val
+                    if base not in _cn_base_counter:
+                        _cn_base_counter[base] = Counter()
+                    _cn_base_counter[base][cn_val] += 1
+
+        # 基础码取出现次数最多的中文名作为fallback（不覆盖已有的完整货号条目）
+        for base, counter in _cn_base_counter.items():
+            if base not in cn_names:
+                cn_names[base] = counter.most_common(1)[0][0]
+
+        # 同一(PO,货号)出现多行时，删除二元组索引避免错误兜底
+        for key2, cnt in two_key_count.items():
+            if cnt > 1 and key2 in index:
+                del index[key2]
+
         wb.close()
     except Exception as e:
         logging.warning(f'[总排期索引] 构建失败: {e}')
@@ -293,7 +336,7 @@ def _search_cn_name_com(ws, sku_spec, insert_row, max_row):
     return ''
 
 
-def write_orders(filepath, orders, export_dir=None):
+def write_orders(filepath, orders, export_dir=None, write_master=False):
     """修改单用WPS COM写入总排期，新单生成到独立Excel供复制粘贴
 
     Returns: {'ok': bool, 'modified': int, 'new_count': int, 'msg': str, 'export_file': str}
@@ -319,7 +362,7 @@ def write_orders(filepath, orders, export_dir=None):
     logging.info(f'[总排期] 索引完成: {len(index)}条记录, {len(cn_names)}个中文名, max_row={max_row}')
 
     # 云端模式：无COM，走只读分析
-    if not _COM_AVAILABLE:
+    if not write_master or not _COM_AVAILABLE:
         return _analyze_orders_readonly(orders, index, cn_names, max_row, export_dir)
 
     # 第2步：Save前备份
@@ -761,9 +804,10 @@ def _analyze_orders_readonly(orders, index, cn_names, max_row, export_dir):
             'warnings': warnings}
 
 
-def _generate_new_rows_excel(new_rows, output_dir):
+def _generate_new_rows_excel(new_rows, output_dir, ignored_rows=None):
     """把新单数据生成为格式化Excel，按分排期sheet分组
-    第一个sheet"新单数据"放全部行，后续sheet按分排期sheet名分组"""
+    第一个sheet"新单数据"放全部行，后续sheet按分排期sheet名分组
+    ignored_rows不为空时额外生成"黑名单"sheet"""
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -781,6 +825,8 @@ def _generate_new_rows_excel(new_rows, output_dir):
     header_fill = PatternFill(start_color='4472C4', end_color='4472C4', fill_type='solid')
     header_font = Font(name='宋体', size=11, bold=True, color='FFFFFF')
     blue_fill = PatternFill(start_color='00B0F0', end_color='00B0F0', fill_type='solid')
+    # 沃尔玛订单行单独上色（客PO必须10位数，提醒文员核对邮件）
+    wm_fill = PatternFill(start_color='FFD966', end_color='FFD966', fill_type='solid')
     thin_border = Border(
         left=Side(style='thin'), right=Side(style='thin'),
         top=Side(style='thin'), bottom=Side(style='thin'))
@@ -815,6 +861,7 @@ def _generate_new_rows_excel(new_rows, output_dir):
     def _write_rows(ws, rows, start_row=2):
         for ri_offset, row_data in enumerate(rows):
             ri = start_row + ri_offset
+            _row_fill = wm_fill if is_walmart_customer(row_data.get('customer')) else blue_fill
             for ci, (key, _) in enumerate(col_order, start=1):
                 val = row_data.get(key, '')
                 if val == '__FORMULA_TOTAL_BOX__':
@@ -825,7 +872,7 @@ def _generate_new_rows_excel(new_rows, output_dir):
                     val = f'={_TOTAL_COL}{ri}*{_PRICE_COL}{ri}'
                 cell = ws.cell(row=ri, column=ci, value=val)
                 cell.font = Font(name='宋体', size=11, color='000000')
-                cell.fill = blue_fill
+                cell.fill = _row_fill
                 cell.border = thin_border
                 cell.alignment = Alignment(vertical='center', wrap_text=(key == 'remark'))
                 if key in _DATE_KEYS and val:
@@ -888,6 +935,16 @@ def _generate_new_rows_excel(new_rows, output_dir):
     except Exception as e:
         logging.warning(f'[新单Excel] 分排期分组失败（不影响主sheet）: {e}')
 
+    # ── 黑名单sheet：被忽略的货号行 ──
+    if ignored_rows:
+        try:
+            ws_ig = wb.create_sheet(title='黑名单')
+            _write_header(ws_ig)
+            _write_rows(ws_ig, ignored_rows)
+            logging.info(f'[新单Excel] 黑名单sheet: {len(ignored_rows)}行')
+        except Exception as e:
+            logging.warning(f'[新单Excel] 黑名单sheet生成失败: {e}')
+
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
     os.makedirs(output_dir, exist_ok=True)
     fname = f'总排期新单_{ts}.xlsx'
@@ -926,7 +983,7 @@ def generate_excel(orders, output_dir):
         if os.path.exists(cn_path):
             with open(cn_path, 'r', encoding='utf-8') as f:
                 raw = json.load(f)
-            cn_map = {k: v.get('cn_name', '') if isinstance(v, dict) else str(v)
+            cn_map = {k.upper(): v.get('cn_name', '') if isinstance(v, dict) else str(v)
                       for k, v in raw.items() if not k.startswith('_')}
     except Exception:
         pass
@@ -935,6 +992,8 @@ def generate_excel(orders, output_dir):
     header_fill = PatternFill(start_color='4472C4', end_color='4472C4', fill_type='solid')
     header_font = Font(name='宋体', size=11, bold=True, color='FFFFFF')
     blue_fill = PatternFill(start_color='00B0F0', end_color='00B0F0', fill_type='solid')
+    # 沃尔玛订单行单独上色（客PO必须10位数，提醒文员核对邮件）
+    wm_fill = PatternFill(start_color='FFD966', end_color='FFD966', fill_type='solid')
     data_font = Font(name='宋体', size=11)
     thin_border = Border(
         left=Side(style='thin'), right=Side(style='thin'),
@@ -1012,8 +1071,9 @@ def generate_excel(orders, output_dir):
             else:
                 total_ctns = ln.get('total_ctns', 0) or 0
 
-            # 金额
-            if (is_pallet and pallet_count > 0) or (is_mixed and carton_count > 0):
+            # 金额：卡板/混装/M开头=总箱×单价，普通=数量×单价
+            _m_prefix = str(sku_spec).strip().upper().startswith('M')
+            if (is_pallet and pallet_count > 0) or (is_mixed and carton_count > 0) or _m_prefix:
                 total_usd = total_ctns * price
             else:
                 total_usd = qty * price
@@ -1031,7 +1091,7 @@ def generate_excel(orders, output_dir):
             insp_dt = _calc_inspection(line_ship_dt, sku_spec)
 
             f_sku = f"{po}-{line_no}" if po and line_no else ''
-            cn_name = cn_map.get(_item_base(sku_spec), '')
+            cn_name = _lookup_cn(cn_map, sku_spec)
 
             # 接单日期转datetime
             po_date_dt = None
@@ -1064,6 +1124,7 @@ def generate_excel(orders, output_dir):
                 'amount': '__FORMULA_AMOUNT_PALLET__' if (is_pallet and pallet_count > 0) else '__FORMULA_AMOUNT__',
             }
 
+            _row_fill = wm_fill if is_walmart_customer(row_data.get('customer')) else blue_fill
             for ci, (key, _) in enumerate(col_order, start=1):
                 val = row_data.get(key, '')
                 # 公式标记替换
@@ -1081,7 +1142,7 @@ def generate_excel(orders, output_dir):
                     val = f'={_tc}{row_idx}*{_pc}{row_idx}'
                 cell = ws.cell(row=row_idx, column=ci, value=val)
                 cell.font = Font(name='宋体', size=11, color='000000')
-                cell.fill = blue_fill
+                cell.fill = _row_fill
                 cell.border = thin_border
                 cell.alignment = Alignment(vertical='center', wrap_text=(key == 'remark'))
                 if key in ('po_date', 'ship_date', 'insp_date') and val:
@@ -1224,3 +1285,18 @@ def lookup_schedule_info(items):
         unmatched.append(base)
 
     return {'matched': matched, 'unmatched': unmatched}
+
+
+def _lookup_cn(cn_names, sku):
+    """查中文名：先按完整货号精确匹配，再fallback基础码"""
+    full = re.sub(r'[\s\n]+', '', str(sku).strip()).upper()
+    if full in cn_names:
+        return cn_names[full]
+    base = _item_base(full)
+    return cn_names.get(base, '') if base else ''
+
+
+WM_CUSTOMER_RE = re.compile(r"wal[-\s]*mart", re.I)
+
+def is_walmart_customer(name):
+    return bool(WM_CUSTOMER_RE.search(str(name or '')))

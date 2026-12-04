@@ -1,11 +1,41 @@
 import type { Material } from '../api/client'
-import { purchaseScheduleCustomer } from './purchaseCustomer'
+import { purchaseScheduleCustomer, type PurchaseCustomerSchedule } from './purchaseCustomer'
 
 export interface PurchaseMaterialGroup {
   key: string
   code: string
   label: string
   quantity: number
+  scheduleCount?: number
+}
+
+interface MaterialSchedule extends PurchaseCustomerSchedule {
+  qty?: number; eta?: string; customerPO?: string; productName?: string
+}
+
+/** Exact schedule SKUs share one material selection, including slash-containing
+ * full codes. Catalogue aliases, customers and purchasing origins stay separate. */
+export function purchaseScheduleMaterialGroups<T extends MaterialSchedule>(rows: T[], mergeSameCode = true) {
+  const buckets = new Map<string, { key: string; code: string; rows: T[] }>()
+  rows.forEach((row, index) => {
+    const code = (row.code || '').trim()
+    const bucket = mergeSameCode && code
+      ? purchaseMaterialBucket(row.source, '', code, purchaseScheduleCustomer(row))
+      : String(index)
+    if (!buckets.has(bucket)) buckets.set(bucket, { key: String(index), code, rows: [] })
+    buckets.get(bucket)!.rows.push(row)
+  })
+  return [...buckets.values()].map(group => {
+    const join = (field: 'orderNo' | 'customerPO') => [...new Set(group.rows
+      .flatMap(row => String(row[field] || '').split(/[;；]/)).map(value => value.trim()).filter(Boolean))].join('; ')
+    const quantity = group.rows.reduce((sum, row) => sum + (Number(row.qty) || 0), 0)
+    const schedule = { ...group.rows[0], code: group.code, qty: quantity,
+      orderNo: join('orderNo'), customerPO: join('customerPO'),
+      eta: group.rows.map(row => row.eta?.trim()).filter(Boolean).sort()[0] || '' }
+    return { key: group.key, code: group.code, quantity, schedule, scheduleCount: group.rows.length,
+      label: [schedule.source, schedule.orderNo, schedule.productName,
+        group.rows.length > 1 ? `${group.rows.length} 条排期合计 ${quantity}` : ''].filter(Boolean).join(' · ') }
+  })
 }
 
 export interface PurchaseMaterialChoice {

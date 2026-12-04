@@ -10,7 +10,7 @@ import { numToChinese, poCorrectHsyNumber, poLineCurrency, poDetermineEntity, po
 import './PurchasePage.css'
 import { combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
 import PurchaseMaterialPicker from '../components/PurchaseMaterialPicker'
-import { purchaseMaterialBucket, purchaseMaterialLine, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
+import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
 import { linkPurchaseLine, matchingLineSchedules } from '../utils/purchaseScheduleLink'
 import { assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer, type PurchaseCustomerProduct } from '../utils/purchaseCustomer'
 import { autoLinkPurchaseMaterials, planPurchaseNetWeight } from '../utils/purchaseNetWeight'
@@ -411,10 +411,9 @@ export default function PurchasePage() {
   const [materialSelection, setMaterialSelection] = useState<{
     mode: 'append' | 'generate' | 'separate'; schedules?: SchedRow[]
   } | null>(null)
-  const materialGroups = useMemo(() => materialSelection?.schedules?.map((row, index) => ({
-    key: String(index), code: row.code || '', quantity: Number(row.qty) || 0,
-    label: [row.source, row.orderNo, row.productName].filter(Boolean).join(' · '),
-  })), [materialSelection])
+  const materialGroups = useMemo(() => materialSelection?.schedules
+    ? purchaseScheduleMaterialGroups(materialSelection.schedules, materialSelection.mode !== 'separate')
+    : undefined, [materialSelection])
   const [schedPickerFilter, setSchedPickerFilter] = useState('')
   const [schedCustomer, setSchedCustomer] = useState<string>()
   const [pickerSelKeys, setPickerSelKeys] = useState<React.Key[]>([])
@@ -657,8 +656,12 @@ export default function PurchasePage() {
   useEffect(() => { load(); loadLatestSchedule(); loadProductCodes() }, [])
   useEffect(() => { loadPlaced() }, [productCodes])
 
-  function pickFromSchedule(r: SchedRow) {
-    setMaterialSelection({ mode: 'append', schedules: [r] })
+  function pickFromSchedule(r: SchedRow, index: number) {
+    const key = purchaseMaterialBucket(r.source, '', r.code?.trim(), purchaseScheduleCustomer(r))
+    const picks = pickerSelKeys.map(String).includes(String(index)) && r.code?.trim()
+      ? selectedSchedRows().filter(row => purchaseMaterialBucket(row.source, '', row.code?.trim(), purchaseScheduleCustomer(row)) === key)
+      : [r]
+    setMaterialSelection({ mode: 'append', schedules: picks })
   }
 
   async function openLineScheduleLink(index: number) {
@@ -697,8 +700,12 @@ export default function PurchasePage() {
     setMaterialSelection({ mode: 'append', schedules: picks })
   }
 
+  function materialChoiceSchedule(choice: PurchaseMaterialChoice) {
+    return choice.groupKey == null ? undefined : materialGroups?.find(group => group.key === choice.groupKey)?.schedule
+  }
+
   function materialChoiceCustomer(choice: PurchaseMaterialChoice) {
-    const schedule = choice.groupKey == null ? undefined : materialSelection?.schedules?.[Number(choice.groupKey)]
+    const schedule = materialChoiceSchedule(choice)
     return schedule ? purchaseScheduleCustomer(schedule) : assertPurchaseCustomer(
       purchaseLineCustomers([{ product_code: choice.productCode }], [], purchaseProducts, resolveProductCode))
   }
@@ -722,10 +729,10 @@ export default function PurchasePage() {
     }
     catch (error) { message.warning((error as Error).message); return false }
     const first = choices[0]
-    const source = first.groupKey == null ? undefined : materialSelection.schedules?.[Number(first.groupKey)]?.source
+    const source = materialChoiceSchedule(first)?.source
     const currency = poLineCurrency(String(form.getFieldValue('po_no') || ''), supplier, first.material.customs_company, source)
     const added = choices.map(choice => {
-      const schedule = choice.groupKey == null ? undefined : materialSelection.schedules?.[Number(choice.groupKey)]
+      const schedule = materialChoiceSchedule(choice)
       return applyAutoSpoilage({ ...purchaseMaterialLine(choice, currency),
         tomy_po: schedule?.orderNo, eta: schedule?.eta || '',
         notes: schedule?.customerPO ? 'CUST PO ' + schedule.customerPO : '' })
@@ -787,7 +794,7 @@ export default function PurchasePage() {
     const codeCount = new Set(choices.map(c => c.productCode)).size
     let matCount = 0
     for (const [choiceIndex, choice] of choices.entries()) {
-      const savedSchedule = materialSelection?.schedules?.[Number(choice.groupKey)]
+      const savedSchedule = materialChoiceSchedule(choice)
       {
           const sr: SchedRow = { ...savedSchedule, customer: customers[choiceIndex], code: choice.productCode, qty: choice.quantity }
           const m = choice.material
@@ -2241,7 +2248,7 @@ export default function PurchasePage() {
           </Button>
           <Button onClick={createSeparatePos} disabled={!pickerSelKeys.length}>📦 选物料后按排期分单</Button>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            均先勾选对应物料；按排期分单时，不同供应商仍分开下单。
+            同客户、同来源、同货号的已选排期汇总数量后只选一次物料；按排期分单保留逐条选料。
           </Typography.Text>
         </Space>
         <Table
@@ -2266,7 +2273,7 @@ export default function PurchasePage() {
           columns={[
             {
               title: '操作', width: 60, fixed: 'left',
-              render: (_v, r) => <Button size="small" type="link" onClick={() => pickFromSchedule(r)}>选物料</Button>,
+              render: (_v, r) => <Button size="small" type="link" onClick={() => pickFromSchedule(r, r._origIdx)}>选物料</Button>,
             },
             { title: '客户', dataIndex: 'customer', width: 110 },
             { title: '来源', dataIndex: 'source', width: 70 },

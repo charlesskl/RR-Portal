@@ -22,6 +22,7 @@ export default function PurchaseMaterialPicker({ codes, groups, resolveCode, onC
   const submitting = useRef(false)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
+  const scheduleCount = groups?.reduce((sum, group) => sum + (group.scheduleCount || 1), 0) || 0
   useEffect(() => {
     let cancelled = false
     setKeys([]); setQuantities({}); setChoices([]); setError('')
@@ -73,10 +74,11 @@ export default function PurchaseMaterialPicker({ codes, groups, resolveCode, onC
       <Input.Search allowClear placeholder="搜索物料名称 / 编码 / 规格 / 供应商 / 货号" value={search}
         onChange={e => setSearch(e.target.value)} style={{ width: 390 }} />
       <span>已选 {selected.length} 条</span>
+      {groups && <span>{scheduleCount} 条排期 → {groups.length} 组货号</span>}
       <Button onClick={() => { setKeys([]); setQuantities({}) }} disabled={saving}>清空勾选</Button>
     </Space>
     <Alert type="info" showIcon style={{ marginBottom: 12 }}
-      message="仅带入勾选的物料。订单量 × 物料用量计算物料量，损耗沿用现有采购规则；单价可套用报价。"
+      message={`${scheduleCount > (groups?.length || 0) ? '同货号排期已汇总数量，物料只需勾选一次，保留全部订单号；走货期取最早日期。' : ''}仅带入勾选的物料。订单量 × 物料用量计算物料量，损耗沿用现有采购规则；单价可套用报价。`}
       description={generate ? '确认后按供应商及 RRI/RRM 来源分单；未勾选物料不会下单。' : '可跨供应商勾选后点击「批量下单」，按供应商及 RRI/RRM 来源生成独立草稿采购单，不改动当前采购单。「加入当前采购单」仅支持同一供应商，加入后仍需保存。'} />
     {error && <Alert type="error" showIcon message={error} action={<Button onClick={() => setRetry(n => n + 1)}>重新加载</Button>} />}
     <Table<PurchaseMaterialChoice> rowKey="key" size="small" loading={loading} dataSource={visible}

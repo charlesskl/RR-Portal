@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import ts from 'typescript'
-import { filterTrackingMaterials, type FilterableTrackingMaterial } from './materialTrackingFilters'
+import { filterTrackingMaterials, materialTrackingCompletion, trackingRangeActive, type FilterableTrackingMaterial } from './materialTrackingFilters'
 
 const base: FilterableTrackingMaterial = { product_code: 'E73917C', material_name: 'PB螺丝', category: '其他', lead_category: '五金',
   supplier: '港正', order_nos: ['10141224'], status: 'critical', tracking_type: 'purchase', workflow_status: '未下单', due_date: '2026-12-04' }
@@ -31,6 +31,40 @@ it('includes date boundaries, excludes undated records from date searches and se
   expect(filterTrackingMaterials(rows, { keyword: '99999' })).toEqual([])
   expect(filterTrackingMaterials(rows, {})).toEqual(rows)
 })
+it('filters product and order columns separately, including orders outside the abbreviated list', () => {
+  const row = { ...base, order_details: [{ order_no: 'HIDDEN-ORDER-99' }] }
+  expect(filterTrackingMaterials([row], { columns: { productKeyword: '港正', orderKeyword: 'hidden-order' } })).toEqual([row])
+  expect(filterTrackingMaterials([row], { columns: { productKeyword: '10141224' } })).toEqual([])
+  expect(filterTrackingMaterials([row], { columns: { orderKeyword: 'E73917C' } })).toEqual([])
+  expect(filterTrackingMaterials([row], { keyword: 'HIDDEN-ORDER-99' })).toEqual([row])
+})
+it('combines accepted/due dates, order counts, lead times, capacity and quantity ranges with inclusive bounds', () => {
+  const row = { ...base, accepted_date: '2026-11-01', order_count: 4, lead_days: 20, capacity_per_day: 250,
+    required_qty: 100, ordered_qty: 50, received_qty: 25, outbound_qty: 25, available_qty: 0.125,
+    purchase_shortage_qty: 50, receipt_shortage_qty: 75, outbound_shortage_qty: 75 }
+  const filters = { dueFrom: '2026-12-04', dueTo: '2026-12-04', columns: {
+    acceptedRange: ['2026-11-01', '2026-11-01'] as [string, string], ranges: {
+      order_count: { min: 4, max: 4 }, lead_days: { min: 20 }, capacity_per_day: { max: 250 }, completion: { min: 25, max: 25 },
+      required_qty: { min: 100 }, ordered_qty: { max: 50 }, received_qty: { min: 25 }, outbound_qty: { max: 25 },
+      available_qty: { min: 0.125, max: 0.125 }, purchase_shortage_qty: { min: 50 }, receipt_shortage_qty: { max: 75 }, outbound_shortage_qty: { min: 75 },
+    } } }
+  const original = structuredClone(row)
+  expect(filterTrackingMaterials([row], filters)).toEqual([row])
+  expect(filterTrackingMaterials([{ ...row, accepted_date: undefined }], filters)).toEqual([])
+  expect(filterTrackingMaterials([{ ...row, available_qty: 0.126 }], filters)).toEqual([])
+  expect(filterTrackingMaterials([{ ...row, order_count: 3 }], filters)).toEqual([])
+  expect(row).toEqual(original)
+})
+it('keeps true zero ranges distinct from unknown values and derives completion exactly as the table displays it', () => {
+  expect(trackingRangeActive({ min: 0, max: 0 })).toBe(true)
+  expect(trackingRangeActive({})).toBe(false)
+  expect(filterTrackingMaterials([{ ...base, ordered_qty: 0 }, base], { columns: { ranges: { ordered_qty: { min: 0, max: 0 } } } }))
+    .toEqual([{ ...base, ordered_qty: 0 }])
+  expect(filterTrackingMaterials([{ ...base, ordered_qty: 10 }], { columns: { ranges: { ordered_qty: { min: 20, max: 10 } } } })).toEqual([])
+  expect(materialTrackingCompletion({ ...base, required_qty: 200, outbound_shortage_qty: 99 })).toBe(51)
+  expect(materialTrackingCompletion({ ...base, required_qty: 0 })).toBe(100)
+  expect(materialTrackingCompletion(base)).toBeUndefined()
+})
 it('the actual clear button resets every filter, the existing scopes, search and pagination', () => {
   const source = readFileSync(new URL('../pages/MaterialAlertsPage.tsx', import.meta.url), 'utf8')
   const tree = ts.createSourceFile('page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -40,10 +74,25 @@ it('the actual clear button resets every filter, the existing scopes, search and
     ts.forEachChild(node, visit)
   }
   visit(tree)
-  const bindings = Object.fromEntries(['setQ', 'setScope', 'setTypeScope', 'setRisks', 'setSuppliers', 'setCategories', 'setSteps', 'setDueRange', 'setPage'].map(name => [name, vi.fn()]))
+  const bindings = Object.fromEntries(['setQ', 'setScope', 'setTypeScope', 'setRisks', 'setSuppliers', 'setCategories', 'setSteps', 'setDueRange', 'setColumnFilters', 'setPage'].map(name => [name, vi.fn()]))
   new Function(...Object.keys(bindings), ts.transpile(`${clear}; clearTrackingFilters()`, { target: ts.ScriptTarget.ES2022 }))(...Object.values(bindings))
   expect(bindings.setQ).toHaveBeenCalledWith('')
   expect(bindings.setScope).toHaveBeenCalledWith('全部'); expect(bindings.setTypeScope).toHaveBeenCalledWith('全部类型')
   for (const name of ['setRisks', 'setSuppliers', 'setCategories', 'setSteps']) expect(bindings[name]).toHaveBeenCalledWith([])
   expect(bindings.setDueRange).toHaveBeenCalledWith(null); expect(bindings.setPage).toHaveBeenCalledWith(1)
+  expect(bindings.setColumnFilters).toHaveBeenCalledWith({})
+})
+it('resetting numeric conditions in one column preserves every other header condition', () => {
+  const source = readFileSync(new URL('../pages/MaterialAlertsPage.tsx', import.meta.url), 'utf8')
+  const tree = ts.createSourceFile('page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  let clear = ''
+  function visit(node: ts.Node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'clearColumnRanges') clear = node.getText(tree)
+    ts.forEachChild(node, visit)
+  }
+  visit(tree)
+  let state = { productKeyword: '螺丝', orderKeyword: '1014', ranges: { ordered_qty: { min: 1 }, required_qty: { min: 100 } } }
+  const reset = new Function('setColumnFilters', ts.transpile(`${clear}; return clearColumnRanges`, { target: ts.ScriptTarget.ES2022 }))((update: (current: typeof state) => typeof state) => { state = update(state) })
+  reset(['ordered_qty'])
+  expect(state).toEqual({ productKeyword: '螺丝', orderKeyword: '1014', ranges: { required_qty: { min: 100 } } })
 })

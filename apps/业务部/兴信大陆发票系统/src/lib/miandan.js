@@ -466,7 +466,7 @@ function buildBlocks(bases) {
 }
 
 /** 按样式生成一个面单 sheet 的 XML + 合计数据 + 自检 */
-function buildSheet({ tplParts, blocks, style }) {
+export function buildMiandanSheet({ tplParts, blocks, style }) {
   const xml = tplParts.sheetXml;
   const sdStart = xml.indexOf('<sheetData');
   const sdTagEnd = xml.indexOf('>', sdStart) + 1;
@@ -517,11 +517,14 @@ function buildSheet({ tplParts, blocks, style }) {
     const firstData = r;
     const slots = Math.max(blk.rows.length + 1, style.minSlots); // 数据+空行的总槽位
     let serial = 0;
-    let sumD = 0, sumE = 0;
+    let sumD = 0, sumE = 0, sumJ = 0, sumK = 0;
     for (const row of blk.rows) {
       serial++;
       const E = row.D * HK_RATE;
+      const J = style.mainlandFromRow ? row.J : row.D * RATE;
+      const K = J * HK_RATE;
       sumD += row.D; sumE += E;
+      sumJ += J; sumK += K;
       const s = S.data;
       outRows.push(`<row r="${r}"${ATTRS.data}>` +
         cStr('A', r, s[1], row.dateStr) +
@@ -529,12 +532,12 @@ function buildSheet({ tplParts, blocks, style }) {
         cStr('C', r, s[3], row.inv) +
         cNum('D', r, s[4], row.D) +
         cFormula('E', r, s[5], `D${r}*${HK_RATE}`, E) +
-        cEmpty('F', r, s[6]) +
+        (style.mainlandFromRow && row.note ? cStr('F', r, s[6], row.note) : cEmpty('F', r, s[6])) +
         cNum('G', r, s[7], serial) +
         cFormulaStr('H', r, s[8], `A${r}`, row.dateStr) +
         cFormulaStr('I', r, s[9], `C${r}`, row.inv) +
-        cFormula('J', r, s[10], `D${r}*${RATE}`, row.D * RATE) +
-        cFormula('K', r, s[11], style.kFormula(r), E * RATE) +
+        (style.mainlandFromRow ? cNum('J', r, s[10], J) : cFormula('J', r, s[10], `D${r}*${RATE}`, J)) +
+        cFormula('K', r, s[11], style.kFormula(r), style.mainlandFromRow ? K : E * RATE) +
         cEmpty('L', r, s[12]) +
         (style.mCell === 'formula'
           ? cFormula('M', r, s[13], `G${r}`, serial)
@@ -559,13 +562,13 @@ function buildSheet({ tplParts, blocks, style }) {
       cFormula('E', r, t[5], `SUM(E${firstData}:E${lastData})`, sumE) +
       cEmpty('F', r, t[6]) + cEmpty('G', r, t[7]) + cEmpty('H', r, t[8]) +
       cStr('I', r, t[9], '本页合计：') +
-      cFormula('J', r, t[10], `SUM(J${firstData}:J${lastData})`, sumD * RATE) +
-      cFormula('K', r, t[11], `SUM(K${firstData}:K${lastData})`, sumE * RATE) +
+      cFormula('J', r, t[10], `SUM(J${firstData}:J${lastData})`, style.mainlandFromRow ? sumJ : sumD * RATE) +
+      cFormula('K', r, t[11], `SUM(K${firstData}:K${lastData})`, style.mainlandFromRow ? sumK : sumE * RATE) +
       cEmpty('L', r, t[12]) + cEmpty('M', r, t[13]) +
       `</row>`);
     outBlocks.push({
       year: blk.year, month: blk.month, rows: blk.rows.length,
-      sumD: round2(sumD), sumJ: round2(sumD * RATE), sumE: round2(sumE), sumK: round2(sumE * RATE),
+      sumD: round2(sumD), sumJ: round2(style.mainlandFromRow ? sumJ : sumD * RATE), sumE: round2(sumE), sumK: round2(style.mainlandFromRow ? sumK : sumE * RATE),
       firstData, lastData: r,
     });
     r += 3; // 合计后空 2 行到下一标题
@@ -686,7 +689,7 @@ export async function generateMiandan({ tplBuffer, parsedList, dateRange }) {
   for (const plan of plans) {
     const blocks = buildBlocks(plan.bases);
     const parts = partsByName.get(plan.style.tplSheet);
-    const { sheetXml, outBlocks } = buildSheet({ tplParts: parts, blocks, style: plan.style });
+    const { sheetXml, outBlocks } = buildMiandanSheet({ tplParts: parts, blocks, style: plan.style });
     const selfCheck = selfCheckSheet(sheetXml, blocks, plan.style);
     pkg.addSheet({
       name: plan.style.outSheet, sheetXml,

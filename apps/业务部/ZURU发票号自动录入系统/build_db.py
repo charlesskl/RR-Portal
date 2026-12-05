@@ -87,6 +87,8 @@ def build_2025(paths, data_dir, log=print):
 
 def detect_file_type(path):
     """自动识别发票文件类型：'zb' = 含累计汇总表的首张sheet；'2025' = sheet-per-invoice 格式"""
+    if str(path).lower().endswith('.xls'):
+        raise ValueError('旧版 .xls 不能直接建库；请另存为 .xlsx 发票原件。门户导出索引还需要真实 PO、货号和数量映射，不能用内部 ID 代替业务 PO。')
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     names = wb.sheetnames
     first = wb[names[0]]
@@ -103,7 +105,8 @@ def detect_file_type(path):
         # 2025格式：sheet名基本是发票号
         import re as _re
         inv_like = sum(1 for n in names[:30] if _re.match(r'^\d{4,6}([-.]\d+)?$', n))
-        if inv_like < max(3, len(names[:30]) // 3):
+        # 单张/两张验收样票也有效；仅凭工作表数量不应拒绝。
+        if inv_like < min(len(names), max(3, len(names[:30]) // 3)):
             wb.close()
             raise ValueError(f"无法识别的发票文件格式: {os.path.basename(path)}")
     wb.close()

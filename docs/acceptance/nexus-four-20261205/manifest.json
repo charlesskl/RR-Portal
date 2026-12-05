@@ -1,0 +1,210 @@
+{
+  "scope": [
+    "ZURU发票号自动录入",
+    "兴信大陆发票",
+    "ZURU接单表入单",
+    "ZURU总排期入单"
+  ],
+  "prepared_on": "2026-12-05",
+  "publication": "用户明确要求公开，仅用于隔离验收，不自动写入生产数据",
+  "files": [
+    {
+      "path": "data/01_ZURU发票号自动录入/问题索引参考/portal.invoice-2.xls",
+      "bytes": 818176,
+      "sha256": "56fcdb67b5fa7d04fb9eb5f767015ae859dd041bb8981bc90195741e2a5a5de9",
+      "purpose": "问题索引，仅供检查内部ID；不能直接当业务明细索引"
+    },
+    {
+      "path": "data/01_ZURU发票号自动录入/发票原件/2026年ZURU(国际）.xlsx(1).xlsx",
+      "bytes": 28835153,
+      "sha256": "da8699af7abe630096d9197c2c303d5a5f1d2060e21fd455ee4548048a432315",
+      "purpose": "原样工作簿；本次只核对107978、107979两张历史发票，其他工作表不表示已验收"
+    },
+    {
+      "path": "data/01_ZURU发票号自动录入/对应分排期/2025年ZURU #Fuggler#15714#26#29#47#52#83#92#85#79#117#128#130#151系列生产排期 (A).xlsx",
+      "bytes": 14078475,
+      "sha256": "3e30b0b3747be6e3a2c3000024cb32557533cce0d0f0ac5f517e030fffd381ab",
+      "purpose": "按实际PO定位到候选行；混装、交期及批次须人工确认"
+    },
+    {
+      "path": "data/01_ZURU发票号自动录入/对应分排期/2026年ZURU# 9298-92104-92129-92147-92152生产排期（HD).xlsx",
+      "bytes": 8343948,
+      "sha256": "906d49243458b1168e775e8c52631a4f0c1ed3848e7dd2cce9f109f713e53add",
+      "purpose": "按实际PO定位到候选行；混装、交期及批次须人工确认"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/历史生成样票/重新生成样票_107978_107979_20261020.xlsx",
+      "bytes": 25313,
+      "sha256": "8e0de5fcb0615c77ca5c43fc8032b17b236b23c54632ef48332b8735eb293e89",
+      "purpose": "历史参考；107978总额存在0.01取整差异，须确认"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/模板候选/兴信远东.xlsx",
+      "bytes": 38370,
+      "sha256": "056b45efadfc1480fe5a317d7b5b68e664aa87f71930befc38f39b588a4b4ab7",
+      "purpose": "模板适用客户与正式版本待业务签认"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/模板候选/兴信香港.xlsx",
+      "bytes": 39861,
+      "sha256": "ab9505f873fec0032edfb1b2921108cb467fccfd396fb7ea87466b1a831c4bfd",
+      "purpose": "模板适用客户与正式版本待业务签认"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/模板候选/兴信香港新模板.xlsx",
+      "bytes": 28014,
+      "sha256": "47016d1bcbaf3e475e5b2a564ebda9118e0783ab65207a8983e97dad6cde203b",
+      "purpose": "模板适用客户与正式版本待业务签认"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/模板候选/兴信-zuru.xlsx",
+      "bytes": 21006,
+      "sha256": "aee1c8ca2cde5735513c31e08c0b1d953592e39f781041f71d627b78cad66dba",
+      "purpose": "模板适用客户与正式版本待业务签认"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/历史原始格式/兴信贸易.xls",
+      "bytes": 63488,
+      "sha256": "511284d07ab1049a0d26d1917d72493f1c3e1177b0f13ca1d0fae96473f19d58",
+      "purpose": "历史原始格式，未认定最新正式版本"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/历史原始格式/兴信远东(1).xls",
+      "bytes": 129024,
+      "sha256": "42734d87b60f64bada240b336029511c3ff0a90dd3c32d51a040b3a3b7a82614",
+      "purpose": "历史原始格式，未认定最新正式版本"
+    },
+    {
+      "path": "data/02_兴信大陆发票系统/历史原始格式/兴信香港(1)(2).xls",
+      "bytes": 216576,
+      "sha256": "a04b0600ce12ce9183f50d22e4b8735314b3144c6e80174a0066f357f974032d",
+      "purpose": "历史原始格式，未认定最新正式版本"
+    },
+    {
+      "path": "data/03_ZURU接单表入单系统/验收底表副本/2026年ZURU接单表(3).xlsx",
+      "bytes": 6229700,
+      "sha256": "baa10b7ffb3bb32010585c9b99356f1aba80fee23589e5e73c7547bbcd0c8c35",
+      "purpose": "原样副本；这是9月30日本机版本，不代表当前最新正式业务表"
+    },
+    {
+      "path": "data/04_ZURU总排期入单/验收底稿副本/2026年ZURU总生产排期.xlsx1.xlsx",
+      "bytes": 13174756,
+      "sha256": "30186d8b0c0748665caff105e1e74ff50a1e4326238c781b7e5b92d823540fea",
+      "purpose": "原样副本；表内AE1日期为2026-12-02，正式版本需业务确认"
+    },
+    {
+      "path": "data/03_ZURU接单表入单系统/新增候选PO/华康 PO-4500228262-NZ.xlsx",
+      "bytes": 45022,
+      "sha256": "2125d679051f17f22c88036796a8abcd562badf39f032e9483b63ca7ac5d18c8",
+      "purpose": "在所核对两份底表主PO列及总排期附表中未检出；只针对这两份副本，并非全系统未入单证明"
+    },
+    {
+      "path": "data/03_ZURU接单表入单系统/新增候选PO/华康 PO-4500228260-AU.xlsx",
+      "bytes": 45918,
+      "sha256": "226e6d7829f6c0765790880036e37b3bb03aee8c425919ca6d7ca97d6aac49d4",
+      "purpose": "在所核对两份底表主PO列及总排期附表中未检出；只针对这两份副本，并非全系统未入单证明"
+    },
+    {
+      "path": "data/03_ZURU接单表入单系统/取消与修订回归PO/PO-4500222576.xlsx",
+      "bytes": 44617,
+      "sha256": "712096f4b0e15153ce7119ad1185c71ccf7e77e2fa766917c61b4eb2364aa716",
+      "purpose": "接单底表有取消标记；只能用于状态冲突/修订回归，不作正常新增默认单"
+    },
+    {
+      "path": "data/03_ZURU接单表入单系统/取消与修订回归PO/PO-4500219001 华康.xlsx",
+      "bytes": 49366,
+      "sha256": "4ab4ffefc4daafe954540cac03a2591ead270a0331e23c9642c7498cc9c14fc9",
+      "purpose": "接单底表有取消标记；只能用于状态冲突/修订回归，不作正常新增默认单"
+    },
+    {
+      "path": "notes/00_仅四项新版要求.txt",
+      "bytes": 1866,
+      "sha256": "928fa8549a7598f0162c92c87340af134f8bacfe80df8b79c4a3eaa808f68956",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/00_待业务确认_仅四项.txt",
+      "bytes": 797,
+      "sha256": "2df3ad196c01365823882954eb5d3f2d2412178a42ce1912339746db62c0b921",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/01_ZURU发票号自动录入/候选行定位.json",
+      "bytes": 285922,
+      "sha256": "9ac1f095bed285a4f7a5a17d0901b4b0b7cdbb954bc3e4abe3476b1e38e2fea4",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/01_ZURU发票号自动录入/核对说明.txt",
+      "bytes": 2290,
+      "sha256": "08be5ebc2490dd7b68b105b843474ff511d9c01669e7e95c6156c46159dfea46",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/02_兴信大陆发票系统/核对说明与金额基准.txt",
+      "bytes": 1835,
+      "sha256": "07895ba7d04aabb85ffdc12a051b30fa9ee8c93bb7c44ddd3038be0da344ec70",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/03_ZURU接单表入单系统/PO逐行读取基准.txt",
+      "bytes": 1918,
+      "sha256": "a0578360b072a5d682a9106de2c18c95a3d66a402f97fc9a8dfdbfa27fd5a2f2",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/03_ZURU接单表入单系统/原件行定位.json",
+      "bytes": 35372,
+      "sha256": "707ba234ae2705951b7044c3ec87851cf5d0883e1e851dbb7a46c6a2c6455cac",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/03_ZURU接单表入单系统/核对说明.txt",
+      "bytes": 1706,
+      "sha256": "37ee7538f5acb9faf1d812c0c99d2b97c58aaf026fb836e12f2767561f6f67a1",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "notes/04_ZURU总排期入单/核对说明.txt",
+      "bytes": 1787,
+      "sha256": "3a5cfe1999ba3e6f94416ec38471b26bdcbde3687723994e44e4548ad91fcda1",
+      "purpose": "本机资料核对记录，不是生产验收通过证明"
+    },
+    {
+      "path": "invoice-index/发票DB_2025全年.json",
+      "bytes": 941515,
+      "sha256": "d8e2c70e90e4db13355b894fda01d2aa76bb3f0cbd0805abba5541ae38908c47",
+      "purpose": "本机 2026-09-07 历史发票索引快照；不代表最新生产状态"
+    },
+    {
+      "path": "invoice-index/PO到发票_2025全年.json",
+      "bytes": 60976,
+      "sha256": "5dfd0c1277be0d1b1e45e01106c033fe1d3630eb87a4349a783dbce48f7cc7af",
+      "purpose": "本机 2026-09-07 历史发票索引快照；不代表最新生产状态"
+    },
+    {
+      "path": "invoice-index/ZB映射_PO行号到发票.json",
+      "bytes": 223061,
+      "sha256": "83ca947d836806c926bf9b45784dd0a0e7fe2ca54eb7675f65d1eb5fa63d9e2c",
+      "purpose": "本机 2026-09-07 历史发票索引快照；不代表最新生产状态"
+    },
+    {
+      "path": "invoice-index/ZB实体sheet_PO映射.json",
+      "bytes": 39519,
+      "sha256": "c4c3eb876c4f7c7a44ca49c6585a1a90efb3efa12c515850b566c59b841fb8dd",
+      "purpose": "本机 2026-09-07 历史发票索引快照；不代表最新生产状态"
+    },
+    {
+      "path": "invoice-index/ZB实体sheet_明细.json",
+      "bytes": 477226,
+      "sha256": "81bb69e5d93a2db722ee92f05c84ac238038e5d0498c6cfeaa6231c5208f8de6",
+      "purpose": "本机 2026-09-07 历史发票索引快照；不代表最新生产状态"
+    },
+    {
+      "path": "invoice-index/meta.json",
+      "bytes": 216,
+      "sha256": "07202325c5ba43820c31436c3a09c4bdec3c0d236b858e374bfc9b20382b5b2d",
+      "purpose": "本机 2026-09-07 历史发票索引快照；不代表最新生产状态"
+    }
+  ]
+}

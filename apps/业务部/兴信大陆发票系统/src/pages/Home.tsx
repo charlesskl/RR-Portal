@@ -18,14 +18,16 @@ import { generate } from '@/lib/engine.js'
 import { loadAsset } from '@/lib/loadAsset.js'
 import OtherGuests from '@/pages/OtherGuests.tsx'
 import Miandan from '@/pages/Miandan.tsx'
+import OtherMiandan from '@/pages/OtherMiandan.tsx'
 
 const XINGXIN_MODULES = [
   { k: 'zuru', t: 'ZURU 发票', d: '国际/美国订单批量生成' },
   { k: 'other', t: '其他客发票', d: '香港 / 远东 / 国际分类生成' },
   { k: 'miandan', t: '面单', d: '大陆面单 + 金额核对' },
+  { k: 'other-miandan', t: '其他客面单', d: '出货明细 / 客户与日期筛选' },
 ]
 
-/** 三个模块常驻，切换时保留已上传文件和核对结果。 */
+/** 各模块常驻，切换时保留已上传文件和核对结果。 */
 function Sidebar({ mode, setMode }) {
   return (
     <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-neutral-200 bg-white">
@@ -338,7 +340,7 @@ export default function Home() {
 
   const resultList = result || []
 
-  // 三个页面常驻渲染（keep-alive）：切换标签只隐藏，不卸载，
+  // 各页面常驻渲染（keep-alive）：切换标签只隐藏，不卸载，
   // 保证「面单生成 → 切去 ZURU 生成发票 → 回来金额核对」流程中各页状态不丢。
   const hide = (m) => (mode === m ? undefined : 'none')
 
@@ -351,6 +353,9 @@ export default function Home() {
         </div>
         <div style={{ display: hide('miandan') }}>
           <Miandan />
+        </div>
+        <div style={{ display: hide('other-miandan') }}>
+          <OtherMiandan />
         </div>
         <div style={{ display: hide('zuru') }}>
     <div className="min-h-screen bg-neutral-50 pb-28 text-neutral-900">

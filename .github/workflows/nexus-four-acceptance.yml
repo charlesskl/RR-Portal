@@ -1,0 +1,31 @@
+name: Four-module acceptance data and invoice import
+
+on:
+  pull_request:
+    paths:
+      - 'apps/业务部/ZURU发票号自动录入系统/**'
+      - 'docs/acceptance/nexus-four-20261205/**'
+      - 'scripts/verify_nexus_four_data.py'
+      - 'scripts/tests/test_verify_nexus_four_data.py'
+      - '.github/workflows/nexus-four-acceptance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install flask openpyxl pytest
+      - name: Check acceptance source hashes (read only)
+        run: python scripts/verify_nexus_four_data.py
+      - name: Test safe index copy
+        run: python -m pytest -q scripts/tests/test_verify_nexus_four_data.py
+      - name: Test invoice import and rollback with synthetic inputs
+        working-directory: apps/业务部/ZURU发票号自动录入系统
+        run: python -m pytest -q

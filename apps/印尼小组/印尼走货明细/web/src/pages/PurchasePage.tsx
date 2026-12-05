@@ -711,7 +711,7 @@ export default function PurchasePage() {
   }
 
   async function confirmMaterials(choices: PurchaseMaterialChoice[]): Promise<boolean> {
-    if (!materialSelection) return false
+    if (!materialSelection || !choices.length) return false
     if (materialSelection.mode !== 'append') return generateBySupplier(choices)
     const currentSupplier = String(form.getFieldValue('supplier') || '').trim()
     let supplier: string
@@ -730,7 +730,23 @@ export default function PurchasePage() {
     catch (error) { message.warning((error as Error).message); return false }
     const first = choices[0]
     const source = materialChoiceSchedule(first)?.source
-    const currency = poLineCurrency(String(form.getFieldValue('po_no') || ''), supplier, first.material.customs_company, source)
+    const currentNo = String(form.getFieldValue('po_no') || '').trim()
+    let poNo = currentNo
+    if (creating && !currentNo) {
+      const entities = new Set(choices.map(choice => poDetermineEntity(supplier,
+        choice.material.customs_company, materialChoiceSchedule(choice)?.source)))
+      const fromLibrary = choices.every(choice => choice.groupKey == null)
+      if (!fromLibrary && entities.size !== 1) {
+        message.warning('所选物料的采购主体不同，请使用批量下单分别生成采购单。')
+        return false
+      }
+      const entity = fromLibrary ? await askPurchaseEntity() : [...entities][0]
+      if (entity === null) return false
+      const wcode = askWcode()
+      if (wcode === null) return false
+      poNo = poGenContractNo(purchaseOrderNumbers(rows), entity, wcode)
+    }
+    const currency = poLineCurrency(poNo, supplier, first.material.customs_company, source)
     const added = choices.map(choice => {
       const schedule = materialChoiceSchedule(choice)
       return applyAutoSpoilage({ ...purchaseMaterialLine(choice, currency),
@@ -740,9 +756,34 @@ export default function PurchasePage() {
     setItems(current => [...current, ...added])
     setMergeUndo(null)
     if (!currentSupplier && supplier) form.setFieldValue('supplier', supplier)
+    if (poNo !== currentNo) form.setFieldValue('po_no', poNo)
     setSchedPickerOpen(false); setPickerSelKeys([])
     message.success(`已加入 ${added.length} 条所选物料，请保存采购单`)
     return true
+  }
+
+  function askPurchaseEntity(): Promise<PoEntity | null> {
+    let entity: PoEntity | undefined
+    return new Promise(resolve => {
+      Modal.confirm({
+        title: '选择下单主体',
+        content: <Select<PoEntity> aria-label="下单主体" placeholder="请选择实业、全球或华胜益"
+          style={{ width: '100%' }} options={[
+            { value: 'HD_INDUSTRY', label: '实业（美元）' },
+            { value: 'HD_GLOBAL', label: '全球（美元）' },
+            { value: 'HSY', label: '华胜益（人民币）' },
+          ]} onChange={value => { entity = value }} />,
+        okText: '下一步：车间代号', cancelText: '返回选料',
+        onOk: () => {
+          if (!entity) {
+            message.warning('请选择下单主体')
+            return Promise.reject(new Error('请选择下单主体'))
+          }
+          resolve(entity)
+        },
+        onCancel: () => resolve(null),
+      })
+    })
   }
 
   // 旧系统逻辑：每批 PO 由用户输入一次「下单车间代号」(HS/HD/HB/HK)，整批共用作编号厂房码
@@ -810,6 +851,8 @@ export default function PurchasePage() {
       message.warning('选中的排期对应的货号下没有物料，请先在货号库录入物料')
       return false
     }
+    const libraryEntity = choices.every(choice => choice.groupKey == null) ? await askPurchaseEntity() : undefined
+    if (libraryEntity === null) return false
     const wcode = await confirmBatchOrder([...new Set(choices.map(c => c.material.supplier!.trim()))], buckets.size, matCount)
     if (wcode === null) return false
     let autoQuotes: QuoteRow[] = []
@@ -823,9 +866,9 @@ export default function PurchasePage() {
     const existingNos = purchaseOrderNumbers(rows)
     for (const [bucketKey, lines] of buckets) {
       const supplier = bucketKey.split('\u0000', 2)[1]
-      // 推断实体：用第一条物料的报关公司
+      // 货号库下单使用明确选择的主体，排期下单沿用报关公司及来源推断。
       const customsCompany = lines[0]?.mat?.customs_company || ''
-      const entity = poDetermineEntity(supplier, customsCompany, lines[0]?.sched?.source)
+      const entity = libraryEntity ?? poDetermineEntity(supplier, customsCompany, lines[0]?.sched?.source)
       const po_no = poGenContractNo(existingNos, entity, wcode)
       existingNos.push(po_no)
       // 与旧系统一致：生成时按 货号 + 物料名 + 规格 合并（合并同货号重复行、累加数量、合并订单号），

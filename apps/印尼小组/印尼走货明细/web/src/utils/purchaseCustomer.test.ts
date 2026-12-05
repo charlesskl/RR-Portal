@@ -43,6 +43,7 @@ function harness(schedules = [spin, tomy], mode = 'generate') {
     materialSelection: { mode, schedules },
     materialGroups,
     resolveProductCode: (code: string) => code,
+    askPurchaseEntity: vi.fn(async () => 'HD_INDUSTRY'),
     confirmBatchOrder: vi.fn(async () => 'HS'),
     form: { getFieldValue: (key: string) => key === 'supplier' ? 'Same Supplier' : 'IRRIHS0405' },
     setItems, setMergeUndo: vi.fn(), setSchedPickerOpen: vi.fn(), setPickerSelKeys: vi.fn(),
@@ -228,6 +229,7 @@ describe('new draft numbering after appending selected materials', () => {
     expect(fields.po_no).toBe(expected)
     expect(fields.supplier).toBe('Same Supplier')
     expect(context.askWcode).toHaveBeenCalledOnce()
+    expect(context.askPurchaseEntity).not.toHaveBeenCalled()
     expect(setItems.mock.calls[0][0]([])[0].currency).toBe(currency)
     expect(api.post).not.toHaveBeenCalled()
   })
@@ -256,6 +258,70 @@ describe('new draft numbering after appending selected materials', () => {
     expect(fields.po_no).toBe('')
     expect(context.askWcode).not.toHaveBeenCalled()
     expect(setItems).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['HD_INDUSTRY', 'IRRIHS0504', 'US$'],
+    ['HD_GLOBAL', 'IRRMHS0076', 'US$'],
+    ['HSY', '2026900203', '¥'],
+  ])('uses the explicitly selected library purchasing entity %s before the workshop', async (entity, expected, currency) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T03:00:00Z'))
+    const { context, fields, setItems } = draft('Spin Master', '', true, '华胜益')
+    context.choices[0].groupKey = undefined
+    const sequence: string[] = []
+    context.askPurchaseEntity = vi.fn(async () => { sequence.push('entity'); return entity })
+    context.askWcode = vi.fn(() => { sequence.push('workshop'); return 'HS' })
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(sequence).toEqual(['entity', 'workshop'])
+    expect(fields.po_no).toBe(expected)
+    expect(setItems.mock.calls[0][0]([])[0].currency).toBe(currency)
+  })
+
+  it('cancelling library entity selection does not prompt a workshop or change the draft', async () => {
+    const { context, fields, setItems } = draft()
+    context.choices[0].groupKey = undefined
+    context.askPurchaseEntity = vi.fn(async () => null)
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(false)
+    expect(context.askWcode).not.toHaveBeenCalled()
+    expect(fields).toEqual({ supplier: '', po_no: '' })
+    expect(setItems).not.toHaveBeenCalled()
+  })
+
+  it('library append to an existing numbered draft does not choose a new purchasing entity', async () => {
+    const { context, fields } = draft('Spin Master', 'IRRMHS0088')
+    context.choices[0].groupKey = undefined
+    context.askPurchaseEntity = vi.fn()
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(fields.po_no).toBe('IRRMHS0088')
+    expect(context.askPurchaseEntity).not.toHaveBeenCalled()
+    expect(context.askWcode).not.toHaveBeenCalled()
+  })
+
+  it('library batch ordering uses one explicit entity for every supplier before workshop confirmation', async () => {
+    const { context, api } = draft()
+    context.materialSelection = { mode: 'generate' }
+    context.choices[0].groupKey = undefined
+    context.choices.push({ ...context.choices[0], key: 'other', material: {
+      ...context.choices[0].material, id: 2, supplier: 'Other Supplier', customs_company: '华胜益' } })
+    const sequence: string[] = []
+    context.askPurchaseEntity = vi.fn(async () => { sequence.push('entity'); return 'HD_GLOBAL' })
+    context.confirmBatchOrder = vi.fn(async () => { sequence.push('workshop'); return 'HS' })
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(sequence).toEqual(['entity', 'workshop'])
+    const orders = api.post.mock.calls.map(call => (call as unknown as [string, any])[1])
+    expect(orders.map(order => order.po_no)).toEqual(['IRRMHS0076', 'IRRMHS0077'])
+    expect(orders.every(order => order.items.every((item: any) => item.currency === 'US$'))).toBe(true)
+  })
+
+  it('cancelling entity selection for a library batch creates no orders', async () => {
+    const { context, api } = draft()
+    context.materialSelection = { mode: 'generate' }
+    context.choices[0].groupKey = undefined
+    context.askPurchaseEntity = vi.fn(async () => null)
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(false)
+    expect(context.confirmBatchOrder).not.toHaveBeenCalled()
+    expect(api.post).not.toHaveBeenCalled()
   })
 
   it('does not request a number when no material is selected', async () => {

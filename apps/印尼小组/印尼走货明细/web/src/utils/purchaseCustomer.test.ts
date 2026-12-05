@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import dayjs from 'dayjs'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer } from './purchaseCustomer'
 import { purchaseMaterialBucket, purchaseMaterialChoices, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, selectedPurchaseMaterials } from './purchaseMaterialSelection'
 import { purchaseItemCodes } from './purchaseCustoms'
@@ -39,7 +39,7 @@ function harness(schedules = [spin, tomy], mode = 'generate') {
     api, message, dayjs, purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseSelectionSource, purchaseSelectionSupplier,
     assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer, purchaseItemCodes,
     purchaseOrderNumbers, poDetermineEntity, poGenContractNo, poLineCurrency,
-    rows: [], items: [], schedRows: schedules, purchaseProducts: products, productCodes: products.map(p => p.code),
+    creating: false, rows: [], items: [], schedRows: schedules, purchaseProducts: products, productCodes: products.map(p => p.code),
     materialSelection: { mode, schedules },
     materialGroups,
     resolveProductCode: (code: string) => code,
@@ -197,5 +197,70 @@ describe('purchase customer isolation', () => {
     const target = { product_code: spin.code }
     const existing = { product_code: tomy.code, tomy_po: tomy.orderNo }
     expect(() => linkPurchaseLine(target, spin, [spin, tomy], [target, existing], 'IRRIHS0405', products)).toThrow('客户不一致')
+  })
+})
+
+
+describe('new draft numbering after appending selected materials', () => {
+  afterEach(() => vi.useRealTimers())
+  function draft(source = 'Spin Master', currentNo = '', creating = true, customs = '') {
+    const { context, ...rest } = harness([{ ...spin, source }], 'append')
+    const fields: Record<string, string> = { supplier: '', po_no: currentNo }
+    context.creating = creating
+    context.rows = [{ po_no: 'IRRIHS0500', merged_po_numbers: ['IRRIHS0503'] },
+      { po_no: 'IRRMHS0075' }, { po_no: '2026900202' }]
+    context.form = { getFieldValue: (key: string) => fields[key],
+      setFieldValue: vi.fn((key: string, value: string) => { fields[key] = value }) }
+    context.askWcode = vi.fn(() => 'HS')
+    context.choices[0].material.customs_company = customs
+    return { context, fields, ...rest }
+  }
+
+  it.each([
+    ['Spin Master', '', 'IRRIHS0504', 'US$'],
+    ['RRM', '', 'IRRMHS0076', 'US$'],
+    ['RRM', '深圳市华胜益出口贸易有限公司', '2026900203', '¥'],
+  ])('fills a blank new PO using %s and %s, including consumed merged numbers', async (source, customs, expected, currency) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T03:00:00Z'))
+    const { context, fields, setItems, api } = draft(source, '', true, customs)
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(fields.po_no).toBe(expected)
+    expect(fields.supplier).toBe('Same Supplier')
+    expect(context.askWcode).toHaveBeenCalledOnce()
+    expect(setItems.mock.calls[0][0]([])[0].currency).toBe(currency)
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
+  it.each([[true, 'IRRIHS0888'], [false, 'IRRIHS0123'], [false, '']])('preserves an existing number or historical blank: %s %s', async (creating, number) => {
+    const { context, fields } = draft('Spin Master', number, creating)
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(fields.po_no).toBe(number)
+    expect(context.askWcode).not.toHaveBeenCalled()
+  })
+
+  it('cancelling the workshop prompt leaves both materials and fields unchanged', async () => {
+    const { context, fields, setItems } = draft()
+    context.askWcode.mockReturnValue(null)
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(false)
+    expect(fields).toEqual({ supplier: '', po_no: '' })
+    expect(setItems).not.toHaveBeenCalled()
+    expect(context.setSchedPickerOpen).not.toHaveBeenCalled()
+  })
+
+  it('does not allocate one number to mixed customs entities', async () => {
+    const { context, fields, setItems } = draft()
+    context.choices.push({ ...context.choices[0], key: 'other', material: {
+      ...context.choices[0].material, id: 2, customs_company: '华胜益' } })
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(false)
+    expect(fields.po_no).toBe('')
+    expect(context.askWcode).not.toHaveBeenCalled()
+    expect(setItems).not.toHaveBeenCalled()
+  })
+
+  it('does not request a number when no material is selected', async () => {
+    const { context } = draft()
+    expect(await runInContext('confirmMaterials([])', context)).toBe(false)
+    expect(context.askWcode).not.toHaveBeenCalled()
   })
 })

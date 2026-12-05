@@ -711,7 +711,7 @@ export default function PurchasePage() {
   }
 
   async function confirmMaterials(choices: PurchaseMaterialChoice[]): Promise<boolean> {
-    if (!materialSelection) return false
+    if (!materialSelection || !choices.length) return false
     if (materialSelection.mode !== 'append') return generateBySupplier(choices)
     const currentSupplier = String(form.getFieldValue('supplier') || '').trim()
     let supplier: string
@@ -730,7 +730,20 @@ export default function PurchasePage() {
     catch (error) { message.warning((error as Error).message); return false }
     const first = choices[0]
     const source = materialChoiceSchedule(first)?.source
-    const currency = poLineCurrency(String(form.getFieldValue('po_no') || ''), supplier, first.material.customs_company, source)
+    const currentNo = String(form.getFieldValue('po_no') || '').trim()
+    let poNo = currentNo
+    if (creating && !currentNo) {
+      const entities = new Set(choices.map(choice => poDetermineEntity(supplier,
+        choice.material.customs_company, materialChoiceSchedule(choice)?.source)))
+      if (entities.size !== 1) {
+        message.warning('所选物料的采购主体不同，请使用批量下单分别生成采购单。')
+        return false
+      }
+      const wcode = askWcode()
+      if (wcode === null) return false
+      poNo = poGenContractNo(purchaseOrderNumbers(rows), [...entities][0], wcode)
+    }
+    const currency = poLineCurrency(poNo, supplier, first.material.customs_company, source)
     const added = choices.map(choice => {
       const schedule = materialChoiceSchedule(choice)
       return applyAutoSpoilage({ ...purchaseMaterialLine(choice, currency),
@@ -740,6 +753,7 @@ export default function PurchasePage() {
     setItems(current => [...current, ...added])
     setMergeUndo(null)
     if (!currentSupplier && supplier) form.setFieldValue('supplier', supplier)
+    if (poNo !== currentNo) form.setFieldValue('po_no', poNo)
     setSchedPickerOpen(false); setPickerSelKeys([])
     message.success(`已加入 ${added.length} 条所选物料，请保存采购单`)
     return true

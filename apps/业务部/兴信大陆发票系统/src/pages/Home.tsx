@@ -30,7 +30,7 @@ const XINGXIN_MODULES = [
 /** 各模块常驻，切换时保留已上传文件和核对结果。 */
 function Sidebar({ mode, setMode }) {
   return (
-    <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-neutral-200 bg-white">
+    <aside className="rr-sidebar sticky top-0 flex h-screen w-60 shrink-0 flex-col border-r border-neutral-200 bg-white">
       <div className="flex items-center gap-2.5 border-b border-neutral-100 px-5 py-4">
         <FileSpreadsheet className="h-6 w-6 text-teal-700" />
         <div>
@@ -345,7 +345,7 @@ export default function Home() {
   const hide = (m) => (mode === m ? undefined : 'none')
 
   return (
-    <div className="flex">
+    <div className="rr-workbench flex">
       <Sidebar mode={mode} setMode={setMode} />
       <main className="min-w-0 flex-1">
         <div style={{ display: hide('other') }}>

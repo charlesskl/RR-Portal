@@ -5417,7 +5417,6 @@ let _reviewTab   = 'pending';
 let _recordsShowAll = false;          /* 验货明细：是否显示全部（默认只渲染前 300 条防卡死） */
 const RECORDS_PAGE_SIZE = 300;
 let _reviewSelected = new Set();   /* 审核中心批量操作选中集 */
-let _reviewBatchObserver = null;
 let _rejectingId = null;
 
 function _esc(s) {
@@ -5455,7 +5454,9 @@ function openReviewSelectedQAApplication(trigger) {
 function renderReviewPage() {
   const wrap = document.getElementById('reviewTableWrap');
   if (!wrap) return;
-  if (_reviewBatchObserver) { _reviewBatchObserver.disconnect(); _reviewBatchObserver = null; }
+  const previousScroll = wrap.querySelector('.review-table-scroll');
+  const scrollTop = previousScroll?.scrollTop || 0;
+  const scrollLeft = previousScroll?.scrollLeft || 0;
   const counts = _reviewCounts();
   setText('reviewCountPending',  counts.pending);
   setText('reviewCountRejected', counts.rejected);
@@ -5530,18 +5531,20 @@ function renderReviewPage() {
   const batchBar = `
     <style>
       #page-review .page-inner { height: 100%; min-height: 0; }
-      #reviewTableWrap { flex: 1; min-height: 0; }
-      #reviewTableWrap .review-batch-bar { position: sticky; top: 0; left: 0; z-index: 6; }
+      #reviewTableWrap { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+      #reviewTableWrap .review-batch-bar { flex: none; }
       #reviewTableWrap .review-batch-bar .action-btn:not(:disabled) { color: var(--text-main); }
+      #reviewTableWrap .review-table-scroll { flex: 1; min-height: 0; overflow: auto; }
+      #reviewTableWrap table { border-collapse: separate; border-spacing: 0; }
       #reviewTableWrap thead tr { position: static; }
-      #reviewTableWrap thead th { position: sticky; top: var(--review-batch-height, 0px); z-index: 5; background: var(--bg-card, #1b2430); box-shadow: 0 1px 0 var(--border, #2a3442); }
+      #reviewTableWrap thead th { position: sticky; top: 0; z-index: 5; background: var(--bg-card, #1b2430); box-shadow: 0 1px 0 var(--border, #2a3442); }
     </style>
     <div class="review-batch-bar" style="display:flex;align-items:center;gap:10px;padding:8px 4px;background:var(--bg-card, #1b2430);">
       <span style="font-size:12px;color:var(--text-main)">已选 <b id="reviewSelCount">${_reviewSelected.size}</b> 条</span>
       ${canReview ? `<button class="action-btn" onclick="batchApproveSelected()" ${_reviewSelected.size && _reviewTab !== 'approved' ? '' : 'disabled'}>✓ 批量通过</button>` : ''}
       ${can('deleteRecord') ? `<button class="action-btn del" onclick="batchDeleteSelected()" ${_reviewSelected.size ? '' : 'disabled'}>🗑 批量删除</button>` : ''}
     </div>`;
-  wrap.innerHTML = batchBar + `<table class="data-table" style="min-width:1368px">
+  wrap.innerHTML = batchBar + `<div class="review-table-scroll"><table class="data-table" style="min-width:1368px">
     <thead><tr>
       <th style="text-align:center"><input type="checkbox" ${allChecked ? 'checked' : ''} onchange="toggleReviewSelectAll(this.checked)"></th>
       <th style="text-align:right">#</th>
@@ -5552,15 +5555,11 @@ function renderReviewPage() {
       <th>提交时间</th><th>审核信息</th><th style="text-align:center">操作</th>
     </tr></thead>
     <tbody>${rows}</tbody>
-  </table>`;
-  const batchBarNode = wrap.querySelector('.review-batch-bar');
-  if (batchBarNode) {
-    const measureBatchBar = () => wrap.style.setProperty('--review-batch-height', batchBarNode.offsetHeight + 'px');
-    measureBatchBar();
-    if (typeof ResizeObserver === 'function') {
-      _reviewBatchObserver = new ResizeObserver(measureBatchBar);
-      _reviewBatchObserver.observe(batchBarNode);
-    }
+  </table></div>`;
+  const tableScroll = wrap.querySelector('.review-table-scroll');
+  if (tableScroll) {
+    tableScroll.scrollTop = scrollTop;
+    tableScroll.scrollLeft = scrollLeft;
   }
 }
 

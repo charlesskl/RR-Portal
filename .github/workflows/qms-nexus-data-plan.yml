@@ -1,0 +1,75 @@
+name: QMS Nexus Data Plan
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/qms-nexus-data-plan.yml'
+      - 'deploy/qms_nexus_sync.py'
+      - 'deploy/tests/test_qms_nexus_sync.py'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check=备份并核对；stage=无冲突时额外生成合并候选库；均不改线上库'
+        type: choice
+        default: check
+        required: true
+        options: [check, stage]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloud
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s deploy/tests -p test_qms_nexus_sync.py
+
+  plan:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate host verification and fixed operation
+        env:
+          CLOUD_HOST_FINGERPRINT: ${{ secrets.CLOUD_HOST_FINGERPRINT }}
+          OPS_MODE: ${{ inputs.mode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CLOUD_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}=?$ ]]
+          [[ "$OPS_MODE" = check || "$OPS_MODE" = stage ]]
+      - name: Back up and compare only the old and Nexus quality databases
+        env:
+          CLOUD_HOST_FINGERPRINT: ${{ secrets.CLOUD_HOST_FINGERPRINT }}
+          OPS_MODE: ${{ inputs.mode }}
+          OPS_REVISION: ${{ github.sha }}
+          OPS_RUN: ${{ github.run_id }}
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2
+        with:
+          host: ${{ secrets.CLOUD_HOST }}
+          username: ${{ secrets.CLOUD_USER }}
+          key: ${{ secrets.CLOUD_SSH_KEY }}
+          fingerprint: ${{ env.CLOUD_HOST_FINGERPRINT }}
+          command_timeout: 15m
+          envs: OPS_MODE,OPS_REVISION,OPS_RUN
+          script: |
+            set -euo pipefail
+            umask 077
+            [[ "$OPS_MODE" = check || "$OPS_MODE" = stage ]]
+            [[ "$OPS_REVISION" =~ ^[a-f0-9]{40}$ ]]
+            [[ "$OPS_RUN" =~ ^[0-9]+$ ]]
+            script=$(mktemp /tmp/qms-nexus-plan.XXXXXX.py)
+            trap 'rm -f -- "$script"' EXIT
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error --retry 2 \
+              "https://raw.githubusercontent.com/charlesskl/RR-Portal/$OPS_REVISION/deploy/qms_nexus_sync.py" -o "$script"
+            python3 "$script" --docker --mode "$OPS_MODE" \
+              --output "/opt/rr-portal/backups/qms-nexus-plan-$OPS_RUN"

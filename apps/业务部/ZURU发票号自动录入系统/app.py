@@ -95,7 +95,7 @@ def _save_files(files, sub):
     for f in files:
         if not f or not f.filename: continue
         fn = os.path.basename(f.filename)
-        p = os.path.join(UPLOADS, sub, f"{datetime.datetime.now():%Y%m%d%H%M%S}_{fn}")
+        p = os.path.join(UPLOADS, sub, f"{uuid.uuid4().hex}_{fn}")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         f.save(p); paths.append(p)
     return paths

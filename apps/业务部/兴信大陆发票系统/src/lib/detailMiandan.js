@@ -1,6 +1,6 @@
 /** 其他客出货明细面单：源金额与既有发票计划的大陆金额并列，保留各客分期/折率口径。 */
 import * as XLSX from 'xlsx';
-import { scanDetailSheets, resolveProfile, readGroups, planSheet, categoryOfLabel, CATEGORY_NAMES, invSortKey } from './otherGuests.js';
+import { scanDetailSheets, resolveProfile, readGroups, isSubtotalRow, planSheet, categoryOfLabel, CATEGORY_NAMES, invSortKey } from './otherGuests.js';
 import { buildMiandanSheet } from './miandan.js';
 import { XlsxPackage } from './xlsxPackage.js';
 import { parseRows } from './sheetBuilder.js';
@@ -87,7 +87,7 @@ export function parseDetailMiandan(buffer, fileName = '') {
         const raw = rows[i] || [];
         if (normalizeInv(raw[prof.inv_col - 1], prof) !== inv.inv) continue;
         const desc = String(raw[(prof.colmap?.desc || 3) - 1] || '').trim();
-        if (/^(?:合计|总计|小计|total|sub\s*total)[:：]?$/i.test(desc)) continue;
+        if (isSubtotalRow(desc, raw[(prof.colmap?.code || 4) - 1])) continue;
         if (number(raw[amountCol]) !== null || generatedRows.includes(i + 1)) sourceRows.push(i + 1);
       }
       const dateSet = new Map();

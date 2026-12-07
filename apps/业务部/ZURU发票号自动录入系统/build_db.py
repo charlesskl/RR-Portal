@@ -48,7 +48,13 @@ def _extract_2025_raw(path, log=print):
 def build_2025(paths, data_dir, log=print):
     raw = {}
     for p in paths:
-        raw.update(_extract_2025_raw(p, log))
+        pages = _extract_2025_raw(p, log)
+        if not any(page["pos"] for page in pages.values()):
+            raise ValueError(f"{os.path.basename(p)} 未提取到真实 PO，请检查发票原件")
+        for name, page in pages.items():
+            if name in raw and raw[name] != page and (raw[name]["pos"] or page["pos"]):
+                raise ValueError(f"工作表 {name} 在多份原件中内容不同，请核对后重新上传")
+            raw[name] = page
     def merge_key(name):
         """返回 (归入的发票号, 是否重复页)。
         尾点sheet(如 94907.)：与基名sheet明细完全一致视为重复页(不加明细)，
@@ -116,6 +122,7 @@ def build_zb(paths, data_dir, log=print):
     """按文件修改时间新→旧处理，setdefault保留最新；实体sheet按名字去重（同名以新文件为准）"""
     summary, sheet2po, detail = {}, {}, []
     seen_sheets = set()
+    mapped_sheets = set()
     for p in sorted(paths, key=lambda x: -os.path.getmtime(x)):
         wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
         # 汇总表（首张sheet）
@@ -131,8 +138,10 @@ def build_zb(paths, data_dir, log=print):
         log(f"  {os.path.basename(p)} 汇总表: {n} 条")
         # 实体发票 sheet：提取 PO行号(J8区)、客PO(Ultimate consignee PO#列)、货号明细(C列+H列数量)
         ns = 0
+        has_known_sheet = False
         for name in wb.sheetnames[1:]:
             if name in seen_sheets:
+                has_known_sheet |= name in mapped_sheets
                 continue  # 同名sheet以更新的文件为准
             seen_sheets.add(name)
             ws2 = wb[name]
@@ -162,10 +171,13 @@ def build_zb(paths, data_dir, log=print):
                     amount = _num(r[9].value) if len(r) > 9 else None   # J列金额
                     items.append({"code": code, "qty": qq, "price": price, "amount": amount})
             if po:
+                mapped_sheets.add(name)
                 sheet2po.setdefault(po, []).append(name); ns += 1
             detail.append({"sheet": name, "po": po, "cust": cust, "items": items})
         log(f"  {os.path.basename(p)} 实体sheet: {ns} 张")
         wb.close()
+        if not n and not ns and not has_known_sheet:
+            raise ValueError(f"{os.path.basename(p)} 未提取到 ZB 业务映射，请检查发票原件")
     json.dump(summary, open(os.path.join(data_dir, "ZB映射_PO行号到发票.json"), "w"), ensure_ascii=False)
     json.dump(sheet2po, open(os.path.join(data_dir, "ZB实体sheet_PO映射.json"), "w"), ensure_ascii=False)
     json.dump(detail, open(os.path.join(data_dir, "ZB实体sheet_明细.json"), "w"), ensure_ascii=False)

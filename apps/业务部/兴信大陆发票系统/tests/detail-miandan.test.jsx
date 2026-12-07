@@ -105,3 +105,12 @@ describe('其他客出货明细面单', () => {
   });
 
 });
+
+it('同票的独立小计行不会在大陆金额重复计费', async () => {
+  const subtotal = [serial(2026, 9, 30), null, '小计', null, null, null, 20, 155, '001'];
+  const p = parse([['Zanzoon出货', [head, row('001'), subtotal]]]);
+  const result = await output(p);
+  const sheet = read(result.buffer).Sheets[result.sheets[0].name];
+  expect(sheet.D3.v).toBe(20);
+  expect(sheet.J3.v).toBeCloseTo(19.34, 8);
+});

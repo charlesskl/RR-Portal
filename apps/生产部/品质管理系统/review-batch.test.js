@@ -34,6 +34,22 @@ function browser({ fail = false, permissions = ['reviewRecord', 'deleteRecord'] 
   return { ctx, run, json, records, messages, writes, wrap };
 }
 
+test('selecting review rows preserves both scroll axes when the table viewport is rebuilt', () => {
+  const b = browser();
+  let viewport = { scrollTop: 450, scrollLeft: 180 }, html = '';
+  b.wrap.querySelector = selector => selector === '.review-table-scroll' ? viewport : null;
+  Object.defineProperty(b.wrap, 'innerHTML', {
+    get: () => html,
+    set: value => { html = value; viewport = { scrollTop: 0, scrollLeft: 0 }; },
+  });
+  b.ctx.renderReviewPage();
+  assert.deepEqual(viewport, { scrollTop: 450, scrollLeft: 180 });
+  b.ctx.toggleReviewSelect(1);
+  assert.deepEqual(viewport, { scrollTop: 450, scrollLeft: 180 });
+  assert.deepEqual(b.json('[..._reviewSelected]'), [2]);
+  assert.equal(b.writes.length, 0);
+});
+
 test('batch approval stages only current-tab selections and preserves all business fields', () => {
   const b = browser(); b.run('_reviewSelected.add(4);batchApproveSelected()');
   const after = b.json('state.records');

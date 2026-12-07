@@ -1,0 +1,1290 @@
+﻿{
+  "接单底表": {
+    "source": "接单表录入系统/2026年ZURU接单表(3).xlsx",
+    "sheet": "排期",
+    "sha256": "baa10b7ffb3bb32010585c9b99356f1aba80fee23589e5e73c7547bbcd0c8c35",
+    "PO_count": 5767,
+    "hits": [
+      {
+        "row": 52862,
+        "PO": "4500219001",
+        "inherited_po": false,
+        "cells": {
+          "A": 46245,
+          "B": "4500219001",
+          "C": 77923,
+          "D": 77923,
+          "E": 46317,
+          "F": 1440,
+          "G": 4.1,
+          "H": 5904,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱",
+          "N": "9/21取消"
+        }
+      },
+      {
+        "row": 52863,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77903,
+          "D": 77903,
+          "E": 46317,
+          "F": 1920,
+          "G": 5.57,
+          "H": 10694.4,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 52864,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77923,
+          "D": 77923,
+          "E": 46317,
+          "F": 948,
+          "G": 4.1,
+          "H": 3886.8,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 52865,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77903,
+          "D": 77903,
+          "E": 46317,
+          "F": 1184,
+          "G": 5.57,
+          "H": 6594.88,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 52866,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77903,
+          "D": 77903,
+          "E": 46317,
+          "F": 248,
+          "G": 5.57,
+          "H": 1381.36,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 52867,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77923,
+          "D": 77923,
+          "E": 46317,
+          "F": 252,
+          "G": 4.1,
+          "H": 1033.2,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 52868,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77903,
+          "D": 77903,
+          "E": 46317,
+          "F": 256,
+          "G": 5.57,
+          "H": 1425.92,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 52869,
+        "PO": "4500219001",
+        "inherited_po": true,
+        "cells": {
+          "C": 77923,
+          "D": 77923,
+          "E": 46317,
+          "F": 252,
+          "G": 4.1,
+          "H": 1033.2,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱"
+        }
+      },
+      {
+        "row": 55323,
+        "PO": "4500222576",
+        "inherited_po": false,
+        "cells": {
+          "A": 46273,
+          "B": "4500222576",
+          "C": 77902,
+          "D": "77902GQ2",
+          "E": 46321,
+          "F": 9600,
+          "G": 1.8,
+          "H": 17280,
+          "I": 0,
+          "K": "英国-欧洲",
+          "L": "兴信B",
+          "M": "迷你行李箱（球）",
+          "N": "9/21取消"
+        }
+      }
+    ]
+  },
+  "总排期": {
+    "source": "总排期文件/2026年ZURU总生产排期.xlsx1.xlsx",
+    "sheet": "总排期",
+    "sha256": "30186d8b0c0748665caff105e1e74ff50a1e4326238c781b7e5b92d823540fea",
+    "PO_count": 6494,
+    "hits": [
+      {
+        "row": 23981,
+        "PO": "4500219001",
+        "inherited_po": false,
+        "cells": {
+          "A": "2026-08-07T00:00:00",
+          "B": "AMAZON  UK",
+          "C": "英国",
+          "D": "4500219001",
+          "E": "4MA6QGOB",
+          "F": "4500219001-20",
+          "G": "77903-S002",
+          "I": 1920,
+          "J": 0,
+          "K": 2,
+          "L": 960,
+          "M": "2026-10-22T00:00:00",
+          "N": "2026-10-19T00:00:00",
+          "U": "未 （资料 欠）",
+          "Z": "Luna  Lin",
+          "AA": 5.57,
+          "AB": 10694.4
+        }
+      },
+      {
+        "row": 23982,
+        "PO": "4500219001",
+        "inherited_po": false,
+        "cells": {
+          "A": "2026-08-07T00:00:00",
+          "B": "AMAZON  UK",
+          "C": "德国",
+          "D": "4500219001",
+          "E": "339JHZLF",
+          "F": "4500219001-40",
+          "G": "77903-S002",
+          "I": 1184,
+          "J": 0,
+          "K": 2,
+          "L": 592,
+          "M": "2026-10-22T00:00:00",
+          "N": "2026-10-19T00:00:00",
+          "U": "未 （资料 欠）",
+          "Z": "Luna  Lin",
+          "AA": 5.57,
+          "AB": 6594.88
+        }
+      },
+      {
+        "row": 23983,
+        "PO": "4500219001",
+        "inherited_po": false,
+        "cells": {
+          "A": "2026-08-07T00:00:00",
+          "B": "AMAZON  UK",
+          "C": "法国",
+          "D": "4500219001",
+          "E": "5TATLVII",
+          "F": "4500219001-50",
+          "G": "77903-S002",
+          "I": 248,
+          "J": 0,
+          "K": 2,
+          "L": 124,
+          "M": "2026-10-22T00:00:00",
+          "N": "2026-10-19T00:00:00",
+          "U": "未 （资料 欠）",
+          "Z": "Luna  Lin",
+          "AA": 5.57,
+          "AB": 1381.36
+        }
+      },
+      {
+        "row": 23984,
+        "PO": "4500219001",
+        "inherited_po": false,
+        "cells": {
+          "A": "2026-08-07T00:00:00",
+          "B": "AMAZON  UK",
+          "C": "意大利",
+          "D": "4500219001",
+          "E": "7EGXZ9AT",
+          "F": "4500219001-70",
+          "G": "77903-S002",
+          "I": 256,
+          "J": 0,
+          "K": 2,
+          "L": 128,
+          "M": "2026-10-22T00:00:00",
+          "N": "2026-10-19T00:00:00",
+          "U": "未 （资料 欠）",
+          "Z": "Luna  Lin",
+          "AA": 5.57,
+          "AB": 1425.92
+        }
+      },
+      {
+        "row": 26243,
+        "PO": "4500222576",
+        "inherited_po": false,
+        "cells": {
+          "A": "2026-09-04T00:00:00",
+          "B": "KANDYTOYS  LIMITED",
+          "C": "英国",
+          "D": 4500222576,
+          "E": "EB090626ZUR15513",
+          "F": "4500222576-10",
+          "G": "77902GQ2-S001",
+          "I": 9600,
+          "J": 0,
+          "K": 48,
+          "L": 200,
+          "M": "2026-10-26T00:00:00",
+          "N": "2026-10-22T00:00:00",
+          "U": "9/28 PDQ底部贴纸",
+          "Z": "Zoe  Zhou",
+          "AA": 1.8,
+          "AB": 17280
+        }
+      }
+    ]
+  },
+  "新增场景候选": [
+    {
+      "file": "微信单/华康 PO-4500228262-NZ.xlsx",
+      "PO": "4500228262",
+      "sheet": "Sheet1",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "U": "Bill To:"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "H": "PURCHASE ORDER",
+            "U": "ZURU  Inc(BVI)"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "U": "Flat/Rm  01-03, 12/F, Energy Plaza, 92  Granville  Road,Tsim  Sh"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "U": "Tel: +852  37469003"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A": "Date:",
+            "E": "2026-10-23T00:00:00",
+            "F": "2026-10-23T00:00:00",
+            "T": "Shipment Date:",
+            "W": "2026-12-07T00:00:00"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A": "ZURU Inc PO#",
+            "E": 4500228262,
+            "F": 4500228262,
+            "T": "Shipment Type:",
+            "W": "海运"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A": "Customer Name:",
+            "E": "KMART AUSTRALIA LTD(NEW ZEALAND)",
+            "T": "Payment Terms:",
+            "W": "15天付款"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A": "Customer PO#:",
+            "E": "22198292  22204990",
+            "T": "Loading  Port:",
+            "W": "Shenzhen"
+          }
+        },
+        {
+          "row": 9,
+          "cells": {
+            "A": "Supplier",
+            "E": "Royal Regent Products (Asia) Limited华登制品（亚洲）有限公司",
+            "T": "Sales Order#:",
+            "W": 1800156134
+          }
+        },
+        {
+          "row": 10,
+          "cells": {
+            "A": "Att.:",
+            "E": "Angus",
+            "T": "Destination  Country:",
+            "W": "New  Zealand,New  Zealand"
+          }
+        },
+        {
+          "row": 11,
+          "cells": {
+            "A": "From:",
+            "E": "Louise Lu",
+            "T": "New  Zealand"
+          }
+        },
+        {
+          "row": 12,
+          "cells": {}
+        },
+        {
+          "row": 13,
+          "cells": {
+            "A": "Line",
+            "B": "SKU",
+            "C": "SKU-SPEC",
+            "E": "Name",
+            "G": "BOM\nVersion",
+            "H": "Inner",
+            "L": "Outer",
+            "Q": "Individual\nBarcode",
+            "S": "Delivery\nDate",
+            "U": "Price\nUSD",
+            "V": "QTY\nPCS",
+            "X": "Total\nUSD",
+            "Y": "Total\nCTNS",
+            "Z": "Total\nCBM",
+            "AA": "Price\nStatus",
+            "AB": "Ship\nType",
+            "AC": "Customer PO"
+          }
+        },
+        {
+          "row": 14,
+          "cells": {
+            "H": "PCS",
+            "I": "SIZE  (CM)",
+            "L": "PCS",
+            "M": "SIZE  (CM)",
+            "P": "CBM"
+          }
+        },
+        {
+          "row": 15,
+          "cells": {
+            "A": 10,
+            "B": "77902GQ\n1",
+            "C": "77902GQ1-S\n002",
+            "E": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,13PCS/GRAVIT\nY PDQ,13PCS/PDQ/CTN",
+            "H": 0,
+            "I": 0,
+            "J": 0,
+            "K": 0,
+            "L": 13,
+            "M": 21.6,
+            "N": 21.3,
+            "O": 32.4,
+            "P": 0.0149,
+            "Q": 193052110978,
+            "S": "2026-12-07T00:00:00",
+            "U": 1.4106,
+            "V": 208,
+            "X": 293.4,
+            "Y": 16,
+            "Z": 0.238,
+            "AA": "正式",
+            "AB": "\nShipp\ning\nLCL",
+            "AC": 22198292
+          }
+        },
+        {
+          "row": 16,
+          "cells": {
+            "A": 20,
+            "B": "77902GQ\n1",
+            "C": "77902GQ1-S\n002",
+            "E": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,13PCS/GRAVIT\nY PDQ,13PCS/PDQ/CTN",
+            "H": 0,
+            "I": 0,
+            "J": 0,
+            "K": 0,
+            "L": 13,
+            "M": 21.6,
+            "N": 21.3,
+            "O": 32.4,
+            "P": 0.0149,
+            "Q": 193052110978,
+            "S": "2026-12-07T00:00:00",
+            "U": 1.4106,
+            "V": 377,
+            "X": 531.8,
+            "Y": 29,
+            "Z": 0.432,
+            "AA": "正式",
+            "AB": "\nShipp\ning\nLCL",
+            "AC": 22204990
+          }
+        },
+        {
+          "row": 17,
+          "cells": {
+            "A": 30,
+            "B": "77903TQ\n1",
+            "C": "77903TQ1-S\n002",
+            "E": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-PLAYSET-CUBE,4PCS/PD\nQ,4PCS/PDQ/CTN",
+            "H": 0,
+            "I": 0,
+            "J": 0,
+            "K": 0,
+            "L": 4,
+            "M": 30.6,
+            "N": 22.2,
+            "O": 31.5,
+            "P": 0.0214,
+            "Q": 193052110992,
+            "S": "2026-12-07T00:00:00",
+            "U": 5.4609,
+            "V": 188,
+            "X": 1026.65,
+            "Y": 47,
+            "Z": 1.006,
+            "AA": "正式",
+            "AB": "\nShipp\ning\nLCL",
+            "AC": 22204990
+          }
+        },
+        {
+          "row": 18,
+          "cells": {
+            "A": "Totals",
+            "V": 773,
+            "X": 1851.85,
+            "Y": 92,
+            "Z": 1.676
+          }
+        },
+        {
+          "row": 19,
+          "cells": {
+            "A": "PRODUCT REQUERIMENTS"
+          }
+        },
+        {
+          "row": 20,
+          "cells": {
+            "A": "Tracking  Code:",
+            "D": "     日期码格式：ZURU  INC(BVI) 标准格式                                    日期：按实际生产日期"
+          }
+        },
+        {
+          "row": 21,
+          "cells": {
+            "A": "Packaging  Info:",
+            "D": "77902GQ1: MA英语UPC版本包装（收缩膜和说明书, MA首选1L，如无1L可用多语且含英语的配套多语包装) +  1张防盗贴纸（贴纸资料以及位置图翻单PO#4500223378\n)    +箱唛  +  外箱SSCC  Label\n\n77903TQ1: MA英语UPC版本包装（收缩膜和说明书, MA首选1L，如无1L可用多语且含英语的配套多语包装) +  1张防盗贴纸（贴纸资料以及位置图翻单PO#4500223378\n)    +箱唛  +  外箱SSCC Label（包装材质由PET代替PVC）\n1  Suitcase  +  1  bag  +  1  sticker"
+          }
+        }
+      ],
+      "status": "在选定两份底表的主业务工作表PO列中未检出；不代表其他版本或取消表中不存在，需验收前复核。"
+    },
+    {
+      "file": "微信单/华康 PO-4500228260-AU.xlsx",
+      "PO": "4500228260",
+      "sheet": "Sheet1",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "V": "Bill To:"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "I": "PURCHASE ORDER",
+            "V": "ZURU  Inc(BVI)"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "V": "Flat/Rm  01-03, 12/F, Energy Plaza, 92  Granville  Road,Tsim  Sh"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "V": "Tel: +852  37469003"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A": "Date:",
+            "E": "2026-10-23T00:00:00",
+            "U": "Shipment Date:",
+            "X": "2026-12-07T00:00:00"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A": "ZURU Inc PO#",
+            "E": 4500228260,
+            "U": "Shipment Type:",
+            "X": "海运"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A": "Customer Name:",
+            "E": "KMART AUSTRALIA LTD",
+            "U": "Payment Terms:",
+            "X": "15天付款"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A": "Customer PO#:",
+            "E": "22198279  22204976",
+            "U": "Loading  Port:",
+            "X": "Shenzhen"
+          }
+        },
+        {
+          "row": 9,
+          "cells": {
+            "A": "Supplier",
+            "E": "Royal Regent Products (Asia) Limited华登制品（亚洲）有限公司",
+            "U": "Sales Order#:",
+            "X": 1800156126
+          }
+        },
+        {
+          "row": 10,
+          "cells": {
+            "A": "Att.:",
+            "E": "Angus",
+            "U": "Destination  Country:",
+            "X": "Australia,Australia"
+          }
+        },
+        {
+          "row": 11,
+          "cells": {
+            "A": "From:",
+            "E": "Louise Lu",
+            "U": "Australia,Australia"
+          }
+        },
+        {
+          "row": 12,
+          "cells": {}
+        },
+        {
+          "row": 13,
+          "cells": {
+            "A": "Line",
+            "B": "SKU",
+            "C": "SKU-SPEC",
+            "F": "Name",
+            "H": "BOM\nVersion",
+            "I": "Inner",
+            "M": "Outer",
+            "R": "Individual\nBarcode",
+            "T": "Delivery\nDate",
+            "V": "Price\nUSD",
+            "W": "QTY\nPCS",
+            "Y": "Total\nUSD",
+            "Z": "Total\nCTNS",
+            "AA": "Total\nCBM",
+            "AB": "Price\nStatus",
+            "AC": "Ship\nType",
+            "AD": "Customer PO"
+          }
+        },
+        {
+          "row": 14,
+          "cells": {
+            "I": "PCS",
+            "J": "SIZE  (CM)",
+            "M": "PCS",
+            "N": "SIZE  (CM)",
+            "Q": "CBM"
+          }
+        },
+        {
+          "row": 15,
+          "cells": {
+            "A": "\n10",
+            "B": "\n9554",
+            "C": "9554-S001",
+            "F": "S001-PETS ALIVE-MOMMY\n& BABY SURPRISE-SERIES\n1-MOMMY BUNNY\nPLAYSET-OPENBOX-6PCS/C\nTN",
+            "I": "\n0",
+            "J": "\n0",
+            "K": "\n0",
+            "L": "\n0",
+            "M": "\n6",
+            "N": 58.1,
+            "O": "\n31.40",
+            "P": "\n54",
+            "Q": "\n0.0985",
+            "R": 193052069627,
+            "T": "\n12-07-2026",
+            "V": "\n6.1819",
+            "W": "\n2,058",
+            "Y": "\n12,722.35",
+            "Z": "\n343",
+            "AA": "\n33.786",
+            "AB": "\n正式",
+            "AC": "Shipp\ning\nLCL",
+            "AD": 22198279
+          }
+        },
+        {
+          "row": 16,
+          "cells": {
+            "A": 20,
+            "B": "77902GQ\n1",
+            "C": "77902GQ1-S\n002",
+            "F": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,13PCS/GRAVIT\nY PDQ,13PCS/PDQ/CTN",
+            "I": 0,
+            "J": 0,
+            "K": 0,
+            "L": 0,
+            "M": 13,
+            "N": 21.6,
+            "O": 21.3,
+            "P": 32.4,
+            "Q": 0.0149,
+            "R": 193052110978,
+            "T": "2026-12-07T00:00:00",
+            "V": 1.5649,
+            "W": 1547,
+            "Y": 2420.9,
+            "Z": 119,
+            "AA": 1.773,
+            "AB": "正式",
+            "AC": "\nShipp\ning\nLCL",
+            "AD": 22198285
+          }
+        },
+        {
+          "row": 17,
+          "cells": {
+            "A": 30,
+            "B": "77902GQ\n1",
+            "C": "77902GQ1-S\n002",
+            "F": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,13PCS/GRAVIT\nY PDQ,13PCS/PDQ/CTN",
+            "I": 0,
+            "J": 0,
+            "K": 0,
+            "L": 0,
+            "M": 13,
+            "N": 21.6,
+            "O": 21.3,
+            "P": 32.4,
+            "Q": 0.0149,
+            "R": 193052110978,
+            "T": "2026-12-07T00:00:00",
+            "V": 1.5649,
+            "W": 4628,
+            "Y": 7242.36,
+            "Z": 356,
+            "AA": 5.304,
+            "AB": "正式",
+            "AC": "\nShipp\ning\nLCL",
+            "AD": 22204976
+          }
+        },
+        {
+          "row": 18,
+          "cells": {
+            "A": 40,
+            "B": "77903TQ\n1",
+            "C": "77903TQ1-S\n002",
+            "F": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-PLAYSET-CUBE,4PCS/PD\nQ,4PCS/PDQ/CTN",
+            "I": 0,
+            "J": 0,
+            "K": 0,
+            "L": 0,
+            "M": 4,
+            "N": 30.6,
+            "O": 22.2,
+            "P": 31.5,
+            "Q": 0.0214,
+            "R": 193052110992,
+            "T": "2026-12-07T00:00:00",
+            "V": 5.4431,
+            "W": 2312,
+            "Y": 12584.45,
+            "Z": 578,
+            "AA": 12.369,
+            "AB": "正式",
+            "AC": "\nShipp\ning\nLCL",
+            "AD": 22204976
+          }
+        },
+        {
+          "row": 19,
+          "cells": {
+            "A": "Totals",
+            "W": 10545,
+            "Y": 34970.06,
+            "Z": 1396,
+            "AA": 53.232
+          }
+        },
+        {
+          "row": 20,
+          "cells": {
+            "A": "PRODUCT REQUERIMENTS"
+          }
+        },
+        {
+          "row": 21,
+          "cells": {
+            "A": "Tracking  Code:",
+            "D": "     日期码格式：ZURU  INC(BVI) 标准格式                                    日期：按实际生产日期"
+          }
+        }
+      ],
+      "status": "在选定两份底表的主业务工作表PO列中未检出；不代表其他版本或取消表中不存在，需验收前复核。"
+    }
+  ],
+  "PO原件": [
+    {
+      "file": "微信单/PO-4500222576.xlsx",
+      "sheet": "Sheet1",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "W": "Bill To:"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "J": "PURCHASE ORDER",
+            "W": "ZURU  Inc(BVI)"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "W": "Flat/Rm  01-03, 12/F, Energy Plaza, 92  Granville  Road,"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "W": "Tel: +852  37469003"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A": "Date:",
+            "F": "2026-09-07T00:00:00",
+            "V": "Shipment Date:",
+            "Y": "2026-10-26T00:00:00"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A": "ZURU Inc PO#",
+            "F": 4500222576,
+            "V": "Shipment Type:",
+            "Y": "海运"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A": "Customer Name:",
+            "F": "KANDYTOYS LIMITED",
+            "V": "Payment Terms:",
+            "Y": "15天付款"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A": "Customer PO#:",
+            "F": "EB090626ZUR15513",
+            "V": "Loading  Port:",
+            "Y": "Shenzhen"
+          }
+        },
+        {
+          "row": 9,
+          "cells": {
+            "A": "Supplier",
+            "F": "Royal Regent Products (Asia) Limited华登制品（亚洲）有限公司",
+            "V": "Sales Order#:",
+            "Y": 1800140790
+          }
+        },
+        {
+          "row": 10,
+          "cells": {
+            "A": "Att.:",
+            "F": "Angus",
+            "V": "Destination  Country:",
+            "Y": "United  Kingdom,United  Kingdom"
+          }
+        },
+        {
+          "row": 11,
+          "cells": {
+            "A": "From:",
+            "F": "Zoe Zhou"
+          }
+        },
+        {
+          "row": 13,
+          "cells": {
+            "A": "Line",
+            "B": "SKU",
+            "C": "SKU-SPEC",
+            "G": "Name",
+            "I": "BOM\nVersion",
+            "J": "Inner",
+            "N": "Outer",
+            "S": "Individual\n     Barcode",
+            "U": "Delivery\nDate",
+            "W": "Price\nUSD",
+            "X": "QTY\nPCS",
+            "Z": "Total\nUSD",
+            "AA": "Total\nCTNS",
+            "AB": "Total\nCBM",
+            "AC": "Price\nStatus",
+            "AD": "Ship\nType",
+            "AE": "Customer PO"
+          }
+        },
+        {
+          "row": 14,
+          "cells": {
+            "J": "PCS",
+            "K": "SIZE  (CM)",
+            "N": "PCS",
+            "O": "SIZE  (CM)",
+            "R": "CBM"
+          }
+        },
+        {
+          "row": 15,
+          "cells": {
+            "A": 10,
+            "B": "77902GQ\n2",
+            "C": "77902GQ2-S\n001",
+            "G": "S001-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,WITH\nDEMO,24PCS/GRAVITY\nPDQ,48PCS/2PDQ/CTN",
+            "J": 0,
+            "K": 0,
+            "L": 0,
+            "M": 0,
+            "N": 48,
+            "O": 42.5,
+            "P": 40,
+            "Q": 31.5,
+            "R": 0.0536,
+            "S": 193052110978,
+            "U": "2026-10-26T00:00:00",
+            "W": 1.8,
+            "X": 9600,
+            "Z": 17280.0,
+            "AA": 200,
+            "AB": 10.72,
+            "AC": "暂估",
+            "AD": "Shipp\ning\n40F\nFCL",
+            "AE": "EB090626ZUR15\n513"
+          }
+        },
+        {
+          "row": 16,
+          "cells": {
+            "A": 20,
+            "B": "77903TQ\n1",
+            "C": "77903TQ1-S\n001",
+            "G": "S001-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-PLAYSET-CUBE,4PCS/PD\nQ,8PCS/2PDQ/CTN",
+            "J": 0,
+            "K": 0,
+            "L": 0,
+            "M": 0,
+            "N": 8,
+            "O": 42,
+            "P": 31,
+            "Q": 32,
+            "R": 0.0417,
+            "S": 193052110992,
+            "U": "2026-11-03T00:00:00",
+            "W": 5.091,
+            "X": 2400,
+            "Z": 12218.4,
+            "AA": 300,
+            "AB": 12.51,
+            "AC": "暂估",
+            "AD": "Shipp\ning\n40F\nFCL",
+            "AE": "EB090626ZUR15\n513"
+          }
+        },
+        {
+          "row": 17,
+          "cells": {
+            "A": "Totals",
+            "X": 12000,
+            "Z": 29498.4,
+            "AA": 500,
+            "AB": 23.23
+          }
+        },
+        {
+          "row": 18,
+          "cells": {
+            "A": "PRODUCT REQUERIMENTS"
+          }
+        },
+        {
+          "row": 31,
+          "cells": {
+            "A": "Additional\nClause",
+            "D": "1.As agreed  above, ZURU  reserves the  right to  claim  the  penalties of shipment delay which  caused  by  factory  as following  terms:\n      ·Will charge  5%  of PO  total amount for  1-7  days  (incl. 7days) of the  shipment delay.\n      ·Will charge  7%  of PO  total amount for 7-14  days  (incl. 14days) of the  shipment delay.\n      ·Will charge  10%  of PO  total amount for over 14  days of the  shipment delay.\n      ·If customer required  to  air ship  or penalty  for shipment delay, the  air cost and  penalty will be  at factory's expense.\n    如果同意以上交货期到  ZURU 公司但是最后由于供应商原因无法交货，ZURU 公司保留以下的罚款条款：\n      *  1-7（含第七天）天内延迟出货罚款为合同总金额的百分之五，\n      *  7-14（含第十四天）天内延迟出货罚款为合同总金额的百分之七，\n      *  如果超过14天将扣合同金额的百分之十，\n      * 如产生客人对  ZURU 公司罚款或产生空运费，罚款金额需供应商全额承担；\n2.Factory  is required  to  bear relevant cost or penalty  of customer or 3rd  party's failed  result which  caused  by  factory.\n    如遇到由工厂导致的客人或第三方的验货、测试不过等要求重验或重测以及涉及罚款的，工厂需要承担相关费用；\n3.If the quality cannot meet ZURU  standard  or requirements, factory  is required  to  improve  or rework  till it could  meet ZURU  standard  or requirements. All costs\nincluding  rework  fee, shipment delay  fee  or penalty  are  at factory's  expense.\n    如果因为质量不符合  ZURU 公司要求的标准，供应商必须改进产品以达到标准并支付返工费用及以上出货延迟费用；\n4.Please  be  subject to  the  final revision/update  of PO  and  adjust the  production  if needs.\n    订单细节会不时进行修改，请以最后一次修改订单为准并及时协调生产；\n5.Please  contact relevant merchandiser within  2  working  days if you  have  any  questions of the  order. Or order will be  treated  as accepted.\n    如果对订单细节有任何疑问，请在2个工作日内直接回复给对应跟单；如果没有回复，那么将被认为所有订单细节包括交期在内都被接受；\n6.Factory  is required  to  provide  the  commodity  inspection  (if needs), customs clearance  documents and  complete the trade  term  responsibilities. Or please  further check\nwith  ZURU  Company team  20 days ahead  of shipment. And  the order will be  settled  by  CNY  and  required  factory  to  raise  13%  VAT  invoice after confirmation.\n    该订单将需要贵司提供相关的商检及报关单证，若贵司不能提供相关单证且需要用到我司单证出货，要求于出货20日前与我司确认，该订单将以人民币结算并需要贵司开出13%税率VAT增值\n税发票；"
+          }
+        },
+        {
+          "row": 32,
+          "cells": {
+            "A": "Confirmed  And  Accepted  By:                                                                                                                                                                                                                                                          Issued  By:\n\n\n\nSignature &  Company Chop"
+          }
+        }
+      ]
+    },
+    {
+      "file": "微信单/PO-4500219001 华康.xlsx",
+      "sheet": "Sheet1",
+      "rows": [
+        {
+          "row": 1,
+          "cells": {
+            "V": "Bill To:"
+          }
+        },
+        {
+          "row": 2,
+          "cells": {
+            "I": "PURCHASE ORDER",
+            "V": "ZURU  Inc(BVI)"
+          }
+        },
+        {
+          "row": 3,
+          "cells": {
+            "V": "Flat/Rm  01-03, 12/F, Energy Plaza, 92  Granville  Road,"
+          }
+        },
+        {
+          "row": 4,
+          "cells": {
+            "V": "Tel: +852  37469003"
+          }
+        },
+        {
+          "row": 5,
+          "cells": {
+            "A": "Date:",
+            "E": "2026-09-21T00:00:00",
+            "U": "Shipment Date:",
+            "X": "2026-10-22T00:00:00"
+          }
+        },
+        {
+          "row": 6,
+          "cells": {
+            "A": "ZURU Inc PO#",
+            "E": 4500219001,
+            "U": "Shipment Type:",
+            "X": "海运"
+          }
+        },
+        {
+          "row": 7,
+          "cells": {
+            "A": "Customer Name:",
+            "E": "AMAZON UK",
+            "U": "Payment Terms:",
+            "X": "15天付款"
+          }
+        },
+        {
+          "row": 8,
+          "cells": {
+            "A": "Customer PO#:",
+            "E": "75ODKKQZ 5ZRYQL1V",
+            "U": "Loading  Port:",
+            "X": "SZ"
+          }
+        },
+        {
+          "row": 9,
+          "cells": {
+            "A": "Supplier",
+            "E": "Royal Regent Products (Asia) Limited华登制品（亚洲）有限公司",
+            "U": "Sales Order#:",
+            "X": 1800143049
+          }
+        },
+        {
+          "row": 10,
+          "cells": {
+            "A": "Att.:",
+            "E": "Angus",
+            "U": "Destination  Country:",
+            "X": "United  Kingdom,United  Kingdom"
+          }
+        },
+        {
+          "row": 11,
+          "cells": {
+            "A": "From:",
+            "E": "Luna  Lin",
+            "U": "Germany,Germany,France,France,Italy,Italy"
+          }
+        },
+        {
+          "row": 13,
+          "cells": {
+            "A": "Line",
+            "B": "SKU",
+            "C": "SKU-SPEC",
+            "F": "Name",
+            "H": "BOM\nVersion",
+            "I": "Inner",
+            "M": "Outer",
+            "R": "Individual\nBarcode",
+            "T": "Delivery\nDate",
+            "V": "Price\nUSD",
+            "W": "QTY\nPCS",
+            "Y": "Total\nUSD",
+            "Z": "Total\nCTNS",
+            "AA": "Total\nCBM",
+            "AB": "Price\nStatus",
+            "AC": "Ship\nType",
+            "AD": "Customer PO"
+          }
+        },
+        {
+          "row": 14,
+          "cells": {
+            "I": "PCS",
+            "J": "SIZE  (CM)",
+            "M": "PCS",
+            "N": "SIZE  (CM)",
+            "Q": "CBM"
+          }
+        },
+        {
+          "row": 15,
+          "cells": {
+            "A": "\n10",
+            "B": "\n77923",
+            "C": "77923-S001",
+            "F": "S001-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,2PK IN  PVC\nTUBE,12PCS/CTN",
+            "I": "\n0",
+            "J": "\n0",
+            "K": "\n0",
+            "L": "\n0",
+            "M": "\n12",
+            "N": "\n40",
+            "O": "\n29.80",
+            "P": "\n21.90",
+            "Q": "\n0.0261",
+            "R": 193052113436,
+            "T": "\n2026/10/22",
+            "V": "\n4.1000",
+            "W": "\n1,440",
+            "Y": "\n5,904.00",
+            "Z": "\n120",
+            "AA": "\n3.132",
+            "AB": "\n暂估",
+            "AC": "Shipp\ning\n40F\nFCL",
+            "AD": "75ODKKQZ"
+          }
+        },
+        {
+          "row": 16,
+          "cells": {
+            "A": "\n20",
+            "B": "\n77903",
+            "C": "77903-S002",
+            "F": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-PLAYSET-CUBE,2PCS/CT\nN",
+            "I": "\n0",
+            "J": "\n0",
+            "K": "\n0",
+            "L": "\n0",
+            "M": "\n2",
+            "N": 25.6,
+            "O": "\n16",
+            "P": "\n31.50",
+            "Q": "\n0.0129",
+            "R": 193052110992,
+            "T": "\n2026/10/22",
+            "V": "\n5.5700",
+            "W": "\n1,920",
+            "Y": "\n10,694.40",
+            "Z": "\n960",
+            "AA": "\n12.384",
+            "AB": "\n暂估",
+            "AC": "Shipp\ning\n40F\nFCL",
+            "AD": "4MA6QGOB"
+          }
+        },
+        {
+          "row": 17,
+          "cells": {
+            "A": "\n30",
+            "B": "\n77923",
+            "C": "77923-S001",
+            "F": "S001-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-CAPSULE,2PK IN  PVC\nTUBE,12PCS/CTN",
+            "I": "\n0",
+            "J": "\n0",
+            "K": "\n0",
+            "L": "\n0",
+            "M": "\n12",
+            "N": "\n40",
+            "O": "\n29.80",
+            "P": "\n21.90",
+            "Q": "\n0.0261",
+            "R": 193052113436,
+            "T": "\n2026/10/22",
+            "V": "\n4.1000",
+            "W": "\n948",
+            "Y": "\n3,886.80",
+            "Z": "\n79",
+            "AA": "\n2.062",
+            "AB": "\n暂估",
+            "AC": "Shipp\ning\n40F\nFCL",
+            "AD": "73ZHK6MY"
+          }
+        },
+        {
+          "row": 18,
+          "cells": {
+            "A": "\n40",
+            "B": "\n77903",
+            "C": "77903-S002",
+            "F": "S002-MINI BRANDS-PACK\nTHE SUITCASE-SERIES\n1-PLAYSET-CUBE,2PCS/CT\nN",
+            "I": "\n0",
+            "J": "\n0",
+            "K": "\n0",
+            "L": "\n0",
+            "M": "\n2",
+            "N": 25.6,
+            "O": "\n16",
+            "P": "\n31.50",
+            "Q": "\n0.0129",
+            "R": 193052110992,
+            "T": "\n2026/10/22",
+            "V": "\n5.5700",
+            "W": "\n1,184",
+            "Y": "\n6,594.88",
+            "Z": "\n592",
+            "AA": "\n7.637",
+            "AB": "\n暂估",
+            "AC": "Shipp\ning\n40F\nFCL",
+            "AD": "339JHZLF"
+          }
+        },
+        {
+          "row": 30,
+          "cells": {
+            "A": "Order Modifiable Records"
+          }
+        },
+        {
+          "row": 31,
+          "cells": {
+            "A": "Revision  #",
+            "E": "Date:",
+            "G": "Comment:"
+          }
+        },
+        {
+          "row": 32,
+          "cells": {
+            "A": 1,
+            "E": "2026-08-19T00:00:00",
+            "G": "更新77923包装备注"
+          }
+        },
+        {
+          "row": 33,
+          "cells": {
+            "A": 2,
+            "E": "2026-09-21T00:00:00",
+            "G": "77923改为B版收藏指南,77903改为B版彩盒"
+          }
+        }
+      ]
+    }
+  ]
+}

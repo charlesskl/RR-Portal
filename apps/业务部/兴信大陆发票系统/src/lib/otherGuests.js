@@ -241,6 +241,10 @@ const numOrNull = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null
  * 返回 { order, groups, skippedNoInv, skippedNoAmt, anomalies }；
  * 三类跳过/异常条目都带 date（该行 A 列发票日期，可为 null），供前端按月份归属过滤提示。
  */
+export function isSubtotalRow(description, code) {
+  return !String(code ?? '').trim() && /^(?:合计|总计|小计|(?:grand\s*)?total|sub\s*total)[:：]?$/i.test(String(description ?? '').trim());
+}
+
 export function readGroups(rows, prof) {
   const inv_c = prof.inv_col, note_c = prof.note_col;
   const cm = prof.colmap || DEFAULT_COLMAP;
@@ -285,6 +289,7 @@ export function readGroups(rows, prof) {
     const note = note_c && row[note_c - 1] ? String(row[note_c - 1]).trim() : '';
     const desc = C !== null && C !== undefined ? String(C).trim() : '';
 
+    if (isSubtotalRow(desc, D)) continue;
     if (E === null && F === null && G === null) {
       skippedNoAmt.push({ row: rowNo, inv, desc: desc.slice(0, 40) || '<合计/统计行>', date: A instanceof Date ? A : null });
       continue;

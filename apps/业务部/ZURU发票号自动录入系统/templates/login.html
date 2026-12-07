@@ -36,8 +36,10 @@
   button:active { transform: scale(0.97); }
   .err { color: #ff3849; font-size: 12px; margin-top: 10px; }
 </style>
+{% include '_portal_theme.html' %}
 </head>
-<body>
+<body class="rr-portal rr-login">
+  <nav class="rr-portal-bar" aria-label="平台导航"><a href="/">Royal Regent 华登</a><span>业务部</span></nav>
   <form class="box" method="post">
     <h1>发票号自动录入系统</h1>
     <div class="sub">请输入访问口令</div>

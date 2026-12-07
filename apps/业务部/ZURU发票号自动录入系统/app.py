@@ -3,7 +3,7 @@
 用法: python3 app.py [--host 0.0.0.0] [--port 5010]
 环境变量: PORT 端口(默认5010)  APP_TOKEN 访问口令(设置后需登录)
 """
-import os, sys, json, uuid, threading, argparse, datetime
+import os, sys, json, uuid, threading, argparse, datetime, tempfile, shutil
 from flask import Flask, request, jsonify, send_file, render_template, session, redirect
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -22,20 +22,48 @@ app.config["MAX_CONTENT_LENGTH"] = 600 * 1024 * 1024  # 600MB
 
 TOKEN = os.environ.get("APP_TOKEN", "").strip()
 
-state = {"building": False, "build_log": [], "jobs": {}}
-lock = threading.Lock()
+state = {"building": False, "build_log": [], "build_error": None, "jobs": {}}
+lock = threading.RLock()
 _matcher = None
 
 def get_matcher():
     global _matcher
-    if _matcher is None:
-        _matcher = UnifiedMatcher(DATA)
-    return _matcher
+    with lock:
+        if _matcher is None:
+            _matcher = UnifiedMatcher(DATA)
+        return _matcher
 
 def reload_matcher():
     global _matcher
     _matcher = UnifiedMatcher(DATA)
     return _matcher
+
+
+def publish_build(staged):
+    """Publish complete JSON files under the reader lock; roll back I/O failures."""
+    with lock, tempfile.TemporaryDirectory(prefix='.invoice-publish-', dir=DATA) as txn:
+        names = sorted(os.listdir(staged))
+        existed = set()
+        for name in names:
+            shutil.copyfile(os.path.join(staged, name), os.path.join(txn, 'new-' + name))
+            target = os.path.join(DATA, name)
+            if os.path.exists(target):
+                existed.add(name)
+                shutil.copyfile(target, os.path.join(txn, 'old-' + name))
+        published = []
+        try:
+            for name in names:
+                os.replace(os.path.join(txn, 'new-' + name), os.path.join(DATA, name))
+                published.append(name)
+            return reload_matcher()
+        except Exception:
+            for name in reversed(published):
+                target = os.path.join(DATA, name)
+                if name in existed:
+                    os.replace(os.path.join(txn, 'old-' + name), target)
+                else:
+                    os.unlink(target)
+            raise
 
 @app.before_request
 def gate():
@@ -67,53 +95,76 @@ def _save_files(files, sub):
     for f in files:
         if not f or not f.filename: continue
         fn = os.path.basename(f.filename)
-        p = os.path.join(UPLOADS, sub, f"{datetime.datetime.now():%Y%m%d%H%M%S}_{fn}")
+        p = os.path.join(UPLOADS, sub, f"{uuid.uuid4().hex}_{fn}")
         os.makedirs(os.path.dirname(p), exist_ok=True)
         f.save(p); paths.append(p)
     return paths
 
 @app.route("/admin/rebuild", methods=["POST"])
 def rebuild():
-    if state["building"]:
-        return jsonify({"ok": False, "msg": "正在建库中，请稍候"}), 409
-    paths = _save_files(request.files.getlist("files") or request.files.getlist("files_2025") or request.files.getlist("files_zb"), "db")
+    with lock:
+        if state["building"]:
+            return jsonify({"ok": False, "msg": "正在建库中，请稍候"}), 409
+        state.update(building=True, build_log=[], build_error=None)
+    try:
+        paths = _save_files(request.files.getlist("files") or request.files.getlist("files_2025") or request.files.getlist("files_zb"), "db")
+    except Exception:
+        state["building"] = False
+        raise
     if not paths:
+        state["building"] = False
         return jsonify({"ok": False, "msg": "未收到发票文件"}), 400
 
     def work():
-        state["building"] = True
-        state["build_log"] = []
         log = lambda s: (state["build_log"].append(str(s)), None)[0]
         try:
             log(f"收到 {len(paths)} 个文件，自动识别类型...")
             p2025, pzb = [], []
             for p in paths:
-                try:
-                    t = build_db.detect_file_type(p)
-                except Exception as e:
-                    log(f"  ⚠ {os.path.basename(p)}: {e}")
-                    continue
+                # 全批次识别成功后才建库，避免默默跳过坏文件并替换成不完整库。
+                t = build_db.detect_file_type(p)
                 (pzb if t == "zb" else p2025).append(p)
                 log(f"  {os.path.basename(p)} -> {'ZB减价发票(含汇总表)' if t=='zb' else '发票原件(sheet逐张)'}")
             # 全量重建：保留已有库对应类型的文件也要一起传；这里直接用本次文件重建对应类型
-            if p2025: build_db.build_2025(p2025, DATA, log)
-            if pzb: build_db.build_zb(pzb, DATA, log)
-            meta = {"built_at": datetime.datetime.now().isoformat(timespec="seconds"),
-                    "files_2025": [os.path.basename(p) for p in p2025],
-                    "files_zb": [os.path.basename(p) for p in pzb]}
-            json.dump(meta, open(os.path.join(DATA, "meta.json"), "w"), ensure_ascii=False)
-            m = reload_matcher()
+            # 隔离构建，解析失败不触碰现有库或 meta；未上传的类型保留。
+            with tempfile.TemporaryDirectory(prefix="invoice-build-") as staged:
+                if p2025:
+                    count, pos = build_db.build_2025(p2025, staged, log)
+                    if not count or not pos:
+                        raise ValueError('未提取到发票与真实 PO，请检查原件；现有库未替换')
+                if pzb:
+                    summary_count, physical_count = build_db.build_zb(pzb, staged, log)
+                    if not summary_count and not physical_count:
+                        raise ValueError('未提取到 ZB 业务映射；现有库未替换')
+                meta_path = os.path.join(DATA, "meta.json")
+                meta = {}
+                if os.path.exists(meta_path):
+                    with open(meta_path, encoding='utf-8') as src:
+                        meta = json.load(src)
+                meta['built_at'] = datetime.datetime.now().isoformat(timespec="seconds")
+                if p2025: meta['files_2025'] = [os.path.basename(p) for p in p2025]
+                if pzb: meta['files_zb'] = [os.path.basename(p) for p in pzb]
+                with open(os.path.join(staged, "meta.json"), 'w', encoding='utf-8') as dst:
+                    json.dump(meta, dst, ensure_ascii=False)
+                # Validate JSON as the matcher would, before publishing any file.
+                UnifiedMatcher(staged)
+                m = publish_build(staged)
             log(f"完成: {m.status()}")
         except Exception as e:
+            state["build_error"] = str(e)
             log(f"建库失败: {e!r}")
         finally:
             state["building"] = False
-    threading.Thread(target=work, daemon=True).start()
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except Exception:
+        state["building"] = False
+        raise
     return jsonify({"ok": True})
 
 @app.route("/admin/db_status")
 def db_status():
-    return jsonify({"building": state["building"], "log": state["build_log"][-50:],
+    return jsonify({"building": state["building"], "error": state["build_error"], "log": state["build_log"][-50:],
                     "status": get_matcher().status()})
 
 @app.route("/process", methods=["POST"])

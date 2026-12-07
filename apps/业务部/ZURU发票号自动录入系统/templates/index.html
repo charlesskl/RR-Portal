@@ -161,8 +161,10 @@
     * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
   }
 </style>
+{% include '_portal_theme.html' %}
 </head>
-<body>
+<body class="rr-portal rr-invoice">
+<nav class="rr-portal-bar" aria-label="平台导航"><a href="/">Royal Regent 华登</a><span>业务部 / 发票号自动录入</span></nav>
 <div class="page">
 
   <div class="topbar">
@@ -289,7 +291,7 @@ $('dbform').onsubmit = async (e) => {
         `<span class="chip">2025 发票 <b>${st['2025发票']}</b> 张 · PO <b>${st['2025PO']}</b></span>` +
         `<span class="chip">ZB 汇总表 <b>${st['ZB汇总表']}</b> 条</span>` +
         `<span class="chip">ZB 实体发票 <b>${st['ZB实体sheet']}</b> 张</span>`;
-      toast('建库完成');
+      toast(s.error ? '建库失败：' + s.error : '建库完成');
       return true;
     }
     return false;

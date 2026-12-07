@@ -2428,6 +2428,7 @@ function filterRecords() {
     filteredRecs = data.filter(r => {
       if (search) {
         const haystack = [
+          r.id, _shortId(r.id),
           r.supplier, r.productNo, r.productName, r.client, r.processType, r.orderNo, r.deliveryNo,
           r.defect, r.updatedAt, formatModifiedDate(r.updatedAt),
         ]
@@ -2483,10 +2484,10 @@ function filterRecords() {
                全部 ${filteredRecs.length} 条（数据量大时可能卡顿）
                <button class="action-btn" onclick="_recordsShowAll=false;filterRecords()">只显示前 ${RECORDS_PAGE_SIZE} 条</button>
              </div>` : '');
-    wrap.innerHTML = capBar + `<table id="recordsTable" style="table-layout:fixed;width:100%;min-width:1902px">
+    wrap.innerHTML = capBar + `<table id="recordsTable" style="table-layout:fixed;width:100%;min-width:1962px">
       <colgroup>
         <col style="width:36px"/>   <!-- 复选框 -->
-        <col style="width:44px"/>   <!-- # -->
+        <col style="width:104px"/>  <!-- 唯一编号：六位短码或旧版顺序号 -->
         <col style="width:98px"/>   <!-- 来料日期 -->
         <col style="width:98px"/>   <!-- 修改日期 -->
         <col style="width:110px"/>  <!-- 供应商 -->
@@ -2511,7 +2512,7 @@ function filterRecords() {
           <input type="checkbox" class="check-all" id="checkAll"
                  onchange="_onCheckAll(this)" title="全选/取消当前显示记录" />
         </th>
-        <th style="text-align:right">#</th>
+        <th style="text-align:right">唯一编号</th>
         <th style="text-align:left">来料日期</th>
         <th style="text-align:left">修改日期</th>
         <th style="text-align:left">供应商</th>
@@ -2558,7 +2559,7 @@ function filterRecords() {
             <input type="checkbox" class="row-check" ${checked}
                    onchange="_onRowCheck(this, ${r.id})" />
           </td>
-          <td style="text-align:right;color:#3a4858;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="完整编号 ${r.id}">${_shortId(r.id)}</td>
+          <td class="record-code" style="text-align:right;color:var(--text-main);font-family:var(--font-mono);font-size:12px;white-space:nowrap" title="完整编号 ${r.id}">${_shortId(r.id)}</td>
           <td style="font-family:var(--font-mono);font-size:11px;white-space:nowrap">${r.date}</td>
           <td style="font-family:var(--font-mono);font-size:11px;white-space:nowrap">${formatModifiedDate(r.updatedAt) || '-'}</td>
           <td style="font-weight:500;color:#e8edf5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${r.supplier}">${r.supplier}</td>
@@ -5948,6 +5949,7 @@ function _qcApiBase() {
 function _recordsExportQuery() {
   const params = new URLSearchParams();
   params.set('company', getCompany());   /* 导出当前厂区的数据 */
+  if (currentPage === 'records') params.set('scope', 'inspection');
   const search = getVal('searchInput');
   const result = getVal('filterResult');
   const from = getVal('filterDateFrom');
@@ -5977,7 +5979,8 @@ function exportCSV() {
   if (currentPage === 'records') filterRecords();
   if (_downloadServerExport('records.csv', 'CSV')) return;
   try {
-    const data = filteredRecs.length ? filteredRecs : recs();
+    const data = currentPage === 'records' || filteredRecs.length ? filteredRecs : recs();
+    if (!data.length) { showToast('当前筛选无数据可导出', 'error'); return; }
     const HDR  = ['ID','来料日期','检验日期','修改日期','供应商','客户','加工类型','送货单号','货号','款式名称','PO号','类型',
                   '来料数量','抽查数量','PASS数','FAIL数','不良率','不良现象','判定结果','检验员','备注'];
     const rows = data.map(r => [

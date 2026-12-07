@@ -66,7 +66,7 @@ test('CSV export neutralizes spreadsheet formulas in text fields', async t => {
   const records = [{
     // POST now merges records; do not overwrite the freshly seeded id 1 with
     // an intentionally historical timestamp used by this export fixture.
-    id: 10001,
+    id: 1000000000000, status: 'approved',
     date: '2026-07-14',
     supplier: '=HYPERLINK("https://example.invalid","click")',
     productNo: '+1+1',
@@ -75,13 +75,21 @@ test('CSV export neutralizes spreadsheet formulas in text fields', async t => {
     orderNo: 'PO-2026-001',
     result: 'PASS',
     updatedAt: '2026-07-16T09:30:00.000Z',
+  }, {
+    id: 2000000000000, date: '2026-07-14', supplier: 'Other supplier',
+    productName: 'other record', orderNo: 'PO-2026-OTHER', result: 'PASS',
+    updatedAt: '2026-07-20T00:00:00.000Z',
+  }, {
+    id: 1000000000000 + 36 ** 6, orderNo: 'SHARED-PENDING', status: 'pending', date: '2026-07-14', updatedAt: '2026-07-16T09:30:00.000Z',
+  }, {
+    id: 1000000000000 + 2 * 36 ** 6, orderNo: 'SHARED-REJECTED', status: 'rejected', rejectReason: '合成测试', date: '2026-07-14', updatedAt: '2026-07-16T09:30:00.000Z',
   }];
   const saveResponse = await authenticatedFetch(baseUrl + '/api/records', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ records }),
   });
-  assert.equal(saveResponse.status, 200);
+  assert.equal(saveResponse.status, 200, await saveResponse.text());
 
   const csvResponse = await authenticatedFetch(baseUrl + '/api/export/records.csv');
   assert.equal(csvResponse.status, 200);
@@ -97,6 +105,26 @@ test('CSV export neutralizes spreadsheet formulas in text fields', async t => {
   const searchResponse = await authenticatedFetch(baseUrl + '/api/export/records.csv?search=2026-07-16');
   assert.equal(searchResponse.status, 200);
   assert.match(await searchResponse.text(), /"PO-2026-001"/);
+
+  const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+  const displayCode = vm.runInNewContext(app.slice(app.indexOf('function _shortId('), app.indexOf('let state')) + ';_shortId')(records[0].id);
+  for (const search of [String(records[0].id), String(records[0].id).slice(0,8), displayCode, displayCode.toLowerCase(), displayCode.slice(1,5)]) {
+    for (const format of ['records.csv', 'factory-excel.xls']) {
+      const response = await authenticatedFetch(baseUrl + '/api/export/' + format + '?search=' + encodeURIComponent(search));
+      assert.equal(response.status,200);
+      const body = await response.text();
+      assert.match(body,/PO-2026-001/);assert.doesNotMatch(body,/PO-2026-OTHER/);
+    }
+  }
+
+  for (const format of ['records.csv', 'factory-excel.xls']) {
+    const response = await authenticatedFetch(baseUrl + '/api/export/' + format + '?scope=inspection&search=' + displayCode);
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.match(body, /PO-2026-001/);
+    assert.match(body, /SHARED-REJECTED/);
+    assert.doesNotMatch(body, /SHARED-PENDING/);
+  }
 
   const excelResponse = await authenticatedFetch(baseUrl + '/api/export/factory-excel.xls');
   assert.equal(excelResponse.status, 200);

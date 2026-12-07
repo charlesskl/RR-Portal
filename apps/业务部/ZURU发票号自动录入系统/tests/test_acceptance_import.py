@@ -12,13 +12,13 @@ import app as service
 import build_db
 
 
-def source(names=('91001',), with_po=True):
+def source(names=('91001',), with_po=True, po='4500000001'):
     book = openpyxl.Workbook()
     book.remove(book.active)
     for name in names:
         ws = book.create_sheet(name)
         if with_po:
-            ws['B6'] = 'PO NO:4500000001'
+            ws['B6'] = f'PO NO:{po}'
             ws['A7'], ws['D7'], ws['E7'] = 'TEST12345', 10, 'PCS'
             ws['G7'], ws['I7'] = 2, 20
     data = io.BytesIO()
@@ -135,3 +135,53 @@ def test_busy_and_empty_upload_do_not_leave_building_flag(client):
 def test_ui_uses_failure_status_instead_of_unconditional_success():
     html = (Path(service.BASE) / 'templates/index.html').read_text()
     assert "toast(s.error ? '建库失败：' + s.error : '建库完成')" in html
+
+
+def test_same_upload_names_preserve_both_invoices(client):
+    http, data = client
+    files = [(io.BytesIO(source((number,))), 'invoices.xlsx') for number in ('91001', '92002')]
+    http.post('/admin/rebuild', data={'files': files})
+    assert http.get('/admin/db_status').json['error'] is None
+    assert set(json.loads((data / '发票DB_2025全年.json').read_text())) == {'91001', '92002'}
+
+
+def test_unmapped_workbook_in_recognized_batch_preserves_index(client):
+    http, data = client
+    upload(http, source())
+    before = {p.name: p.read_bytes() for p in data.iterdir()}
+    files = [(io.BytesIO(source(('92002',))), 'valid.xlsx'),
+             (io.BytesIO(source(('93003',), with_po=False)), 'empty.xlsx')]
+    http.post('/admin/rebuild', data={'files': files})
+    assert http.get('/admin/db_status').json['error']
+    assert {p.name: p.read_bytes() for p in data.iterdir()} == before
+
+
+def test_conflicting_invoice_pages_keep_previous_database(client):
+    http, data = client
+    upload(http, source())
+    before = {p.name: p.read_bytes() for p in data.iterdir()}
+    files = [(io.BytesIO(source(po=po)), name) for po, name in
+             [('4500000011', 'one.xlsx'), ('4500000022', 'two.xlsx')]]
+    http.post('/admin/rebuild', data={'files': files})
+    assert '内容不同' in http.get('/admin/db_status').json['error']
+    assert {p.name: p.read_bytes() for p in data.iterdir()} == before
+
+
+def test_zb_unmapped_workbook_keeps_existing_database(client):
+    http, data = client
+    upload(http, source())
+    before = {p.name: p.read_bytes() for p in data.iterdir()}
+    files = []
+    for filename, valid in [('valid.xlsx', True), ('empty.xlsx', False)]:
+        wb = openpyxl.Workbook()
+        wb.active.title = '汇总表'
+        if valid:
+            wb.active.append(['ZB1234', None, '4500000001-1'])
+        buf = io.BytesIO()
+        wb.save(buf)
+        wb.close()
+        buf.seek(0)
+        files.append((buf, filename))
+    http.post('/admin/rebuild', data={'files': files})
+    assert 'ZB 业务映射' in http.get('/admin/db_status').json['error']
+    assert {p.name: p.read_bytes() for p in data.iterdir()} == before

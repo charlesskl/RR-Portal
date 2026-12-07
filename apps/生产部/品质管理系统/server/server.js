@@ -2092,7 +2092,9 @@ function getFilteredExportRecords(db, searchParams) {
   const result = String(searchParams.get('result') || '').trim().toUpperCase();
   const from = String(searchParams.get('dateFrom') || '').trim();
   const to = String(searchParams.get('dateTo') || '').trim();
+  const inspection = searchParams.get('scope') === 'inspection';
   return getBootstrap(db).records.filter(r => {
+    if (inspection && !['approved', 'rejected'].includes(statusOf(r))) return false;
     if (search) {
       // Match the same six-character code shown in the inspection table.
       const displayCode = r.id < 1e9 ? String(r.id)

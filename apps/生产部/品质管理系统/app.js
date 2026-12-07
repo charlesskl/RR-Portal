@@ -5949,6 +5949,7 @@ function _qcApiBase() {
 function _recordsExportQuery() {
   const params = new URLSearchParams();
   params.set('company', getCompany());   /* 导出当前厂区的数据 */
+  if (currentPage === 'records') params.set('scope', 'inspection');
   const search = getVal('searchInput');
   const result = getVal('filterResult');
   const from = getVal('filterDateFrom');
@@ -5978,7 +5979,8 @@ function exportCSV() {
   if (currentPage === 'records') filterRecords();
   if (_downloadServerExport('records.csv', 'CSV')) return;
   try {
-    const data = filteredRecs.length ? filteredRecs : recs();
+    const data = currentPage === 'records' || filteredRecs.length ? filteredRecs : recs();
+    if (!data.length) { showToast('当前筛选无数据可导出', 'error'); return; }
     const HDR  = ['ID','来料日期','检验日期','修改日期','供应商','客户','加工类型','送货单号','货号','款式名称','PO号','类型',
                   '来料数量','抽查数量','PASS数','FAIL数','不良率','不良现象','判定结果','检验员','备注'];
     const rows = data.map(r => [

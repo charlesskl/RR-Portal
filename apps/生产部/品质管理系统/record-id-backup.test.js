@@ -182,6 +182,22 @@ test('ID search keeps existing approval, result and date restrictions and legacy
   assert.deepEqual(b.search(''),[81,82]);
 });
 
+test('inspection exports request the visible record scope and a local CSV never falls back on an empty search', () => {
+  const b = searchableRecords([row(81, {status: 'approved'})]);
+  b.run("currentPage='records'");
+  b.ctx.URLSearchParams = URLSearchParams;
+  b.search('no-matching-number');
+  const query = new URLSearchParams(b.ctx._recordsExportQuery());
+  assert.equal(query.get('search'), 'no-matching-number');
+  assert.equal(query.get('scope'), 'inspection');
+  let downloads = 0;
+  b.ctx.Blob = Blob;
+  b.ctx.URL = {createObjectURL() { downloads++; return 'blob:test'; }, revokeObjectURL() {}};
+  b.ctx.exportCSV();
+  assert.equal(downloads, 0);
+  assert.ok(b.messages.some(m => m.message.includes('无数据')));
+});
+
 test('ID search covers all matching records before the 300-row rendering cap', () => {
   const rows=Array.from({length:350},(_,i)=>row(1000000000000+i,{status:'approved',result:'PASS'}));
   const b=searchableRecords(rows);b.search('');

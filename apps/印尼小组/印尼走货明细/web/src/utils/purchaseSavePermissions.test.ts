@@ -5,6 +5,7 @@ import dayjs from 'dayjs'
 import { describe, expect, it, vi } from 'vitest'
 import { autoLinkPurchaseMaterials } from './purchaseNetWeight'
 import { purchaseItemCodes } from './purchaseCustoms'
+import { normalizeToolCurrency } from './toolPrice'
 
 // Execute the page's actual save path, not a copy of its permission handling.
 const page = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
@@ -42,7 +43,7 @@ async function saveWithLookup(failure?: { status: number; path: string }, materi
   const message = { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() }
   const setItems = vi.fn()
   const context = createContext({
-    api, message, items, setItems, autoLinkPurchaseMaterials, purchaseItemCodes, dayjs, productCodes: [original.product_code],
+    api, message, items, setItems, autoLinkPurchaseMaterials, purchaseItemCodes, normalizeToolCurrency, dayjs, productCodes: [original.product_code],
     form: { validateFields: async () => ({ po_no: 'SYNTHETIC-PO', supplier: material.supplier,
       order_date: '2026-10-13', delivery_date: '2026-10-28' }) },
     creating: true, editing: { id: 0 }, setCreating: vi.fn(), setEditing: vi.fn(), load: vi.fn(),
@@ -57,7 +58,7 @@ describe('purchase save with optional material lookup permissions', () => {
   it('uses full SKU quotes without borrowing another pack or the family-code price', () => {
     const code = '94704/1099803/6077834'
     const sibling = '94704/1099803/6077835'
-    const context = createContext({ purchaseItemCodes })
+    const context = createContext({ purchaseItemCodes, normalizeToolCurrency })
     runInContext(executable, context)
     context.items = [{ product_code: code, material_name: 'Box', spec: 'S1', purchase_qty: 10, price: 0 }]
     context.quotes = ['94704', sibling, code].map((productCode, index) => ({

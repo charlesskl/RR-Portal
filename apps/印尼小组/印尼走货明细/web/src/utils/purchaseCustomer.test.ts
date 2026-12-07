@@ -7,6 +7,7 @@ import { assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer
 import { purchaseMaterialBucket, purchaseMaterialChoices, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, selectedPurchaseMaterials } from './purchaseMaterialSelection'
 import { purchaseItemCodes } from './purchaseCustoms'
 import { purchaseOrderNumbers } from './purchaseOrderMerge'
+import { normalizeToolCurrency } from './toolPrice'
 import { poDetermineEntity, poGenContractNo, poLineCurrency } from './poNumber'
 import { linkPurchaseLine } from './purchaseScheduleLink'
 
@@ -38,7 +39,7 @@ function harness(schedules = [spin, tomy], mode = 'generate') {
   const context = createContext({
     api, message, dayjs, purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseSelectionSource, purchaseSelectionSupplier,
     assertPurchaseCustomer, purchaseLineCustomers, purchaseScheduleCustomer, purchaseItemCodes,
-    purchaseOrderNumbers, poDetermineEntity, poGenContractNo, poLineCurrency,
+    normalizeToolCurrency, purchaseOrderNumbers, poDetermineEntity, poGenContractNo, poLineCurrency,
     creating: false, rows: [], items: [], schedRows: schedules, purchaseProducts: products, productCodes: products.map(p => p.code),
     materialSelection: { mode, schedules },
     materialGroups,
@@ -312,6 +313,37 @@ describe('new draft numbering after appending selected materials', () => {
     const orders = api.post.mock.calls.map(call => (call as unknown as [string, any])[1])
     expect(orders.map(order => order.po_no)).toEqual(['IRRMHS0076', 'IRRMHS0077'])
     expect(orders.every(order => order.items.every((item: any) => item.currency === 'US$'))).toBe(true)
+  })
+
+  it('automatically uses only quotes in the chosen currency for a new library PO', async () => {
+    const { context, api } = draft()
+    context.materialSelection = { mode: 'generate' }
+    context.choices[0].groupKey = undefined
+    context.askPurchaseEntity = vi.fn(async () => 'HD_GLOBAL')
+    const material = context.choices[0].material
+    const quote = { supplier: material.supplier, productCode: context.choices[0].productCode,
+      matName: material.name_zh, spec: material.spec, minQty: 0 }
+    const otherCurrency = { ...quote, currency: '¥', unitPrice: 84 }
+    const check = async (quotes: unknown[], price: number) => {
+      context.api.get = vi.fn(async () => ({ data: quotes }))
+      expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+      const payload = (api.post.mock.calls.at(-1) as unknown as [string, any])[1]
+      expect(payload.items[0]).toMatchObject({ currency: 'US$', price })
+    }
+    await check([otherCurrency], 0)
+    await check([{ ...quote, currency: 'USD', unitPrice: 12 }, otherCurrency], 12)
+  })
+
+  it('splits a schedule supplier across different purchasing entities', async () => {
+    const { context, api } = draft()
+    context.materialSelection.mode = 'generate'
+    context.choices.push({ ...context.choices[0], key: 'second', material: {
+      ...context.choices[0].material, id: 2, customs_company: '华胜益' } })
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    const orders = api.post.mock.calls.map(call => (call as unknown as [string, any])[1])
+    expect(orders).toHaveLength(2)
+    expect(orders.map(o => o.items[0].currency)).toEqual(['US$', '¥'])
+    expect(context.askPurchaseEntity).not.toHaveBeenCalled()
   })
 
   it('cancelling entity selection for a library batch creates no orders', async () => {

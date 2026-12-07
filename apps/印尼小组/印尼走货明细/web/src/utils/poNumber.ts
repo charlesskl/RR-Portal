@@ -72,7 +72,7 @@ export function poNextSeq(existing: string[], prefix: string): number {
   for (const n of used) {
     // 取前缀之后的部分当流水（年份制整串都是数字，不能用末尾数字，否则年份被反复叠加）
     const tail = String(n).slice(prefix.length)
-    const m = tail.match(/(\d+)$/)
+    const m = tail.match(/^(\d+)$/)
     if (m) max = Math.max(max, parseInt(m[1], 10))
   }
   return max + 1

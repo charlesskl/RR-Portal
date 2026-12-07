@@ -1,3 +1,4 @@
+import { normalizeToolCurrency } from '../utils/toolPrice'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   App, Button, Card, Checkbox, Col, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm,
@@ -337,7 +338,10 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
     if (!overwrite && Number(it.price) > 0) return it
     const matName = (it.material_name ?? '').trim()
       || ((it.notes ?? '').split('·')[1]?.replace(/\(.*\)/, '').trim() ?? '')
+    // Auto-pricing a new order must keep the selected line currency.
+    const lineCurrency = normalizeToolCurrency(it.currency || '')
     const nameGroup = quotes.filter(q => {
+      if (!overwrite && it.currency && (!lineCurrency || normalizeToolCurrency(q.currency || '¥') !== lineCurrency)) return false
       const quoteName = (q.matName ?? '').trim()
       return (q.supplier ?? '').trim() === normalizedSupplier
         && !!quoteName
@@ -364,9 +368,9 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
     sameGroup.sort((a, b) => (Number(a.minQty) || 0) - (Number(b.minQty) || 0))
     let pick = sameGroup[0]
     for (const q of sameGroup) if ((Number(q.minQty) || 0) <= qty) pick = q
-    if (Number(pick.unitPrice) <= 0) return it
+    if (!Number.isFinite(Number(pick.unitPrice)) || Number(pick.unitPrice) <= 0) return it
     hit++
-    return { ...it, price: Number(pick.unitPrice), currency: pick.currency || it.currency }
+    return { ...it, price: Number(pick.unitPrice), currency: (!overwrite && it.currency) || pick.currency || it.currency }
   })
   return { items, hit }
 }
@@ -842,7 +846,8 @@ export default function PurchasePage() {
           const sup = (m.supplier || '').trim() || '(无供应商)'
           if (m.active === false) continue
           matCount++
-          const bucketKey = purchaseMaterialBucket(sr.source, sup, materialSelection?.mode === 'separate' ? choice.groupKey : undefined, sr.customer)
+          const group = purchaseMaterialBucket(sr.source, sup, materialSelection?.mode === 'separate' ? choice.groupKey : undefined, sr.customer)
+          const bucketKey = savedSchedule ? group + '\u0000' + poDetermineEntity(sup, m.customs_company, sr.source) : group
           if (!buckets.has(bucketKey)) buckets.set(bucketKey, [])
           buckets.get(bucketKey)!.push({ sched: sr, mat: m })
       }

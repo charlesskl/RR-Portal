@@ -152,6 +152,44 @@ test('existing short-code presentation never replaces full record identity or ac
   assert.deepEqual(records(b).map(r=>r.id),ids);
 });
 
+function searchableRecords(rows) {
+  const b=browser();setRecords(b,rows);
+  b.element('recordsTableWrap');b.element('searchInput');
+  b.run('_syncCheckAllState=()=>{};_updateBatchBtn=()=>{};applyColLock=()=>{};');
+  b.search=query=>{b.elements.get('searchInput').value=query;b.ctx.filterRecords();return plain(b.json('filteredRecs.map(r=>r.id)'));};
+  return b;
+}
+
+test('inspection search accepts complete and partial display codes and numeric IDs without altering identity', () => {
+  const id=1000000000000,other=2000000000000;
+  const b=searchableRecords([row(id,{status:'approved',result:'PASS'}),row(other,{status:'approved',result:'REJ'})]);
+  const code=b.ctx._shortId(id),before=records(b);
+  for(const query of [code,code.toLowerCase(),'  '+code+'  ',code.slice(1,5),String(id),String(id).slice(0,8)]) {
+    assert.deepEqual(b.search(query),[id],query);
+  }
+  assert.deepEqual(b.search('SKU-'+other),[other]);
+  assert.deepEqual(b.search('no-such-record'),[]);
+  assert.deepEqual(records(b),before);assert.equal(b.writes.length,0);
+});
+
+test('ID search keeps existing approval, result and date restrictions and legacy sequential numbers', () => {
+  const b=searchableRecords([row(81,{status:'approved',result:'PASS'}),row(82,{status:'rejected',result:'REJ'}),row(83,{status:'pending',result:'PASS'})]);
+  assert.deepEqual(b.search('81'),[81]);assert.deepEqual(b.search('82'),[82]);assert.deepEqual(b.search('83'),[]);
+  b.element('filterResult','REJ');assert.deepEqual(b.search('81'),[]);assert.deepEqual(b.search('82'),[82]);
+  b.element('filterDateFrom','2026-11-06');assert.deepEqual(b.search('82'),[]);
+  b.elements.get('filterDateFrom').value='';b.element('filterDateTo','2026-11-04');assert.deepEqual(b.search('82'),[]);
+  b.elements.get('filterDateTo').value='';b.elements.get('filterResult').value='';
+  assert.deepEqual(b.search(''),[81,82]);
+});
+
+test('ID search covers all matching records before the 300-row rendering cap', () => {
+  const rows=Array.from({length:350},(_,i)=>row(1000000000000+i,{status:'approved',result:'PASS'}));
+  const b=searchableRecords(rows);b.search('');
+  assert.match(b.elements.get('recordsTableWrap').innerHTML,/已显示前 300 条/);
+  assert.deepEqual(b.search(String(rows[349].id)),[rows[349].id]);
+  assert.match(b.elements.get('recordsTableWrap').innerHTML,new RegExp('data-id="'+rows[349].id+'"'));
+});
+
 
 function importPlan(b) {
   b.run('_importMappedFields={date:"date",supplier:"supplier",productNo:"productNo",productName:"productName",qty:"qty"};'+

@@ -2094,7 +2094,11 @@ function getFilteredExportRecords(db, searchParams) {
   const to = String(searchParams.get('dateTo') || '').trim();
   return getBootstrap(db).records.filter(r => {
     if (search) {
+      // Match the same six-character code shown in the inspection table.
+      const displayCode = r.id < 1e9 ? String(r.id)
+        : (r.id % 2176782336).toString(36).toUpperCase().padStart(6, '0');
       const haystack = [
+        r.id, displayCode,
         r.supplier, r.productNo, r.productName, r.client, r.processType, r.orderNo, r.deliveryNo,
         r.defect, r.updatedAt, formatModifiedDate(r.updatedAt),
       ]

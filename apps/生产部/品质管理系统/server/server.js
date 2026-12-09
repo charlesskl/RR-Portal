@@ -754,6 +754,13 @@ function parseDeliveryNote(text, options = {}) {
       for (const row of tbl.slice(hi + 1)) {
         const cells = splitRow(row);
         if (cells.every(c => !c)) continue;   /* 空白可能是分页间隔，不能截断后续真实明细 */
+        // Only unambiguous annotation-only rows, before SKU/PO inheritance.
+        // Packaging goods with their own identifier or quantity remain goods.
+        const annotation = /^(?:贴[纸紙][*×xX]\d+(?:[张張个個件])?|退(?:外箱|[纸紙]箱|卡板|[胶膠]箱|[胶膠]袋)\d+(?:[个個块塊只件箱张張])?|折CDU(?:展示架)?[：:]?\d+(?:[个個件套]|PCS)?)$/i;
+        const notes = cells.filter((value, index) => value && index !== cSequence);
+        if (cells.length === head.length && cNo >= 0 && cQty >= 0 && !cells[cNo] && !cells[cQty] &&
+            (cOrder < 0 || !cells[cOrder]) && notes.length &&
+            notes.every(value => annotation.test(value.replace(/\s+/g, '')))) continue;
         if (deliveryColumnsLayout) {
           const nextHeader = _ocrDeliverySchema(cells);
           if (nextHeader) { delivery = nextHeader; continue; }

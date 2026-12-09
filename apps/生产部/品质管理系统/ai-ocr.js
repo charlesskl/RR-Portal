@@ -22,7 +22,8 @@
   function controlsBusy(busy) {
     ['btnStartOcr', 'btnRotateOcr', 'btnApplyOcrToForm', 'btnParseOcrText'].forEach(function (id) {
       var button = document.getElementById(id);
-      if (button) button.disabled = busy;
+      if (button) button.disabled = !!(busy || (id === 'btnApplyOcrToForm' &&
+        window.__qcAiResult && Array.isArray(window.__qcAiResult.items) && window.__qcAiResult.items.length > 0 && !selectedOcrItems().length));
     });
   }
   function cancelOperation() {
@@ -182,6 +183,58 @@
     return '送货单重量：' + String(item.qty || '') + ' ' + item.unit + (item.sourceRemark ? '；原单备注：' + item.sourceRemark : '') + (item.weightQuantity ? '' : '；请确认并填写验货数量');
   }
 
+  function selectedOcrItems(result) {
+    var r = result || window.__qcAiResult;
+    return r && Array.isArray(r.items) ? r.items.filter(function (_item, index) {
+      return !r.excluded || r.excluded[index] !== true;
+    }) : [];
+  }
+  window.__QC_OCR_SELECTED_ITEMS = selectedOcrItems;
+
+  function updateOcrSelection(refreshFields) {
+    var r = window.__qcAiResult;
+    if (!r || !Array.isArray(r.items)) return;
+    var selected = selectedOcrItems(r), first = selected[0];
+    if (refreshFields && r.previewItem !== first) {
+      var item = first || {};
+      setV('ocrProductNo', item.productNo || '');
+      setV('ocrProductName', /^待核对原(?:文|行)[：:]/.test(item.productName || '') ? '' : item.productName || '');
+      setV('ocrOrderNo', item.orderNo || (r.common || {}).orderNo || '');
+      setV('ocrQty', weightRemark(item) && !item.weightQuantity ? '' : String(item.qty == null ? '' : item.qty).replace(/[^\d.]/g, ''));
+      setV('ocrRemark', weightRemark(item) || [['型号',item.model],['颜色',item.color],['原单送货/欠数',item.deliveryBalance],['箱数',item.cartons],['原单备注',item.remark]].filter(function (pair) { return pair[1]; }).map(function (pair) { return pair[0]+'：'+pair[1]; }).join('；'));
+      r.previewItem = first;
+    }
+    setT('ocrSelectionSummary', '已选 ' + selected.length + ' / ' + r.items.length + ' 条；取消勾选的行不会录入');
+    var all = document.getElementById('ocrSelectAll');
+    if (all) { all.checked = selected.length === r.items.length; all.indeterminate = selected.length > 0 && selected.length < r.items.length; }
+    var preview = document.getElementById('ocrItemsPreview');
+    if (preview && typeof preview.querySelectorAll === 'function') preview.querySelectorAll('.ocr-item-select').forEach(function (input) {
+      input.checked = !r.excluded || r.excluded[Number(input.dataset.ocrIndex)] !== true;
+      var row = input.closest('tr'); if (row) row.style.opacity = input.checked ? '' : '0.5';
+    });
+    var button = document.getElementById('btnApplyOcrToForm');
+    if (button) {
+      button.textContent = !selected.length ? '请先勾选货品' : selected.length > 1 ? '应用 ' + selected.length + ' 条（逐条录入）' : '应用到单条录入';
+      button.disabled = !selected.length || !!activeOperation || window.__qcOcrTextNeedsParsing;
+    }
+  }
+
+  window.setOcrItemIncluded = function (index, included) {
+    var r = window.__qcAiResult;
+    if (!r || !Number.isInteger(index) || index < 0 || index >= r.items.length) return false;
+    if (!r.excluded) r.excluded = [];
+    r.excluded[index] = !included;
+    updateOcrSelection(true);
+    return true;
+  };
+  window.setAllOcrItemsIncluded = function (included) {
+    var r = window.__qcAiResult;
+    if (!r || !Array.isArray(r.items)) return false;
+    r.excluded = r.items.map(function () { return !included; });
+    updateOcrSelection(true);
+    return true;
+  };
+
   function applyFields(fields) {
     fields = fields || {};
     window.__qcOcrTextNeedsParsing = false;
@@ -231,23 +284,20 @@
         type: fields.type || '来料',
       },
       items: items,
+      excluded: [],
+      previewItem: items[0],
     };
     var preview = document.getElementById('ocrItemsPreview');
     if (preview) {
       var escape = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
       preview.hidden = !items.length;
-      preview.innerHTML = '<table class="batch-preview-table"><thead><tr>' + ['订单号（PO）','货号','型号','配件名称','颜色','数量','单位','本单送货数/本单欠数','箱数','备注'].map(function (v) { return '<th>'+v+'</th>'; }).join('') + '</tr></thead><tbody>' + items.map(function (it) {
+      preview.innerHTML = '<div id="ocrSelectionSummary" aria-live="polite" style="padding:8px 0"></div><table class="batch-preview-table"><thead><tr><th><input type="checkbox" id="ocrSelectAll" checked aria-label="全选或取消全部识别行" onchange="setAllOcrItemsIncluded(this.checked)"></th>' + ['订单号（PO）','货号','型号','配件名称','颜色','数量','单位','本单送货数/本单欠数','箱数','备注'].map(function (v) { return '<th>'+v+'</th>'; }).join('') + '</tr></thead><tbody>' + items.map(function (it, index) {
         var orderLabel = (it.orderNo || fields.orderNo || '') + (it.orderNoNeedsReview ? '（需核对完整编号）' : it.orderNoEvidence ? '（图片复核）' : '');
-        return '<tr>'+[orderLabel,it.productNo,it.model,/^待核对原(?:文|行)[：:]/.test(it.productName || '') ? '待核对原文' : it.productName,it.color,it.qty,it.unit,it.deliveryBalance,it.cartons,it.remark].map(function (v) { return '<td>'+escape(v || '—')+'</td>'; }).join('')+'</tr>';
+        return '<tr><td><input type="checkbox" class="ocr-item-select" data-ocr-index="'+index+'" checked aria-label="录入第 '+(index+1)+' 条识别结果" onchange="setOcrItemIncluded('+index+',this.checked)"></td>'+[orderLabel,it.productNo,it.model,/^待核对原(?:文|行)[：:]/.test(it.productName || '') ? '待核对原文' : it.productName,it.color,it.qty,it.unit,it.deliveryBalance,it.cartons,it.remark].map(function (v) { return '<td>'+escape(v || '—')+'</td>'; }).join('')+'</tr>';
       }).join('')+'</tbody></table>';
     }
 
-    var applyBtn = document.getElementById('btnApplyOcrToForm');
-    if (applyBtn) {
-      applyBtn.textContent = items.length > 1
-        ? ('应用 ' + items.length + ' 条（逐条录入）')
-        : '应用到单条录入';
-    }
+    updateOcrSelection(false);
     return items.length;
   }
 
@@ -480,31 +530,33 @@
           toast('图片或登录已改变，请重新识别后应用', 'error'); return false;
         }
         var r = window.__qcAiResult;
+        var items = selectedOcrItems(r);
+        if (r && r.items && r.items.length && !items.length) { toast('请至少勾选一条需要录入的货品', 'info'); return false; }
         if (!r && ['ocrDate','ocrSupplier','ocrProductNo','ocrProductName','ocrDeliveryNo','ocrOrderNo','ocrQty','ocrType','ocrRemark'].every(function (id) {
           var input = document.getElementById(id);
           return !input || !String(input.value || '').trim();
         })) { toast('尚无可应用的识别结果，请先识别或填写核对字段', 'info'); return false; }
-        if (r && r.items && r.items.length > 1) return startQueue(r.common, r.items);
+        if (items.length > 1) return startQueue(r.common, items);
         var ret = origApply.apply(this, arguments);
-        window.__qcOcrOrderReview = r && r.items && r.items[0] && r.items[0].orderNoNeedsReview ? {source:String(r.items[0].orderNo || '')} : null;
+        window.__qcOcrOrderReview = items[0] && items[0].orderNoNeedsReview ? {source:String(items[0].orderNo || '')} : null;
         window.__qcOcrFormContext = actorContext();
         if (r && r.common && r.common.customer) {
           var previewClient = document.getElementById('ocrClient');
           setV('f_client', previewClient ? previewClient.value : r.common.customer);
         }
         /* number 输入可能把多点原文清空，仍以原识别值标记待人工核对。 */
-        if (r && r.items && r.items.length === 1 && typeof window._markOcrQuantity === 'function') {
-          var quantity = r.items[0].quantityNeedsReview && !r.items[0].weightQuantity ? '待核对' : r.items[0].qty;
+        if (items.length === 1 && typeof window._markOcrQuantity === 'function') {
+          var quantity = items[0].quantityNeedsReview && !items[0].weightQuantity ? '待核对' : items[0].qty;
           var previewQty = document.getElementById('ocrQty');
-          if (r.items[0].quantityNeedsReview) {
+          if (items[0].quantityNeedsReview) {
             var previewNo = document.getElementById('ocrProductNo');
             var previewOrder = document.getElementById('ocrOrderNo');
             setV('f_productNo', previewNo ? previewNo.value : '');
             setV('f_orderNo', previewOrder ? previewOrder.value : '');
             if (typeof window._syncOrderNoNA === 'function') window._syncOrderNoNA();
           }
-          if (!r.items[0].weightQuantity && quantity && typeof window._isIntegerCountText === 'function' && !window._isIntegerCountText(String(quantity)) && !(previewQty && previewQty.value.trim())) setV('f_qty', '');
-          window._markOcrQuantity(quantity, r.items[0].unit, r.items[0].weightQuantity === true);
+          if (!items[0].weightQuantity && quantity && typeof window._isIntegerCountText === 'function' && !window._isIntegerCountText(String(quantity)) && !(previewQty && previewQty.value.trim())) setV('f_qty', '');
+          window._markOcrQuantity(quantity, items[0].unit, items[0].weightQuantity === true);
         }
         return ret;
       };

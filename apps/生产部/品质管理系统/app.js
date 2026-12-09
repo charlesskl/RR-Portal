@@ -3111,7 +3111,7 @@ function _clearOcrPreviewFields() {
   const previewTable = document.getElementById('ocrItemsPreview');
   if (previewTable) { previewTable.hidden = true; previewTable.innerHTML = ''; }
   const applyButton = document.getElementById('btnApplyOcrToForm');
-  if (applyButton) applyButton.textContent = '应用到单条录入';
+  if (applyButton) { applyButton.textContent = '应用到单条录入'; applyButton.disabled = false; }
   setVal('ocrRawText', '');
   ['ocrDate','ocrInspDate','ocrSupplier','ocrClient','ocrProductNo',
    'ocrProductName','ocrDeliveryNo','ocrOrderNo','ocrQty','ocrType','ocrRemark']
@@ -3508,7 +3508,9 @@ function applyOcrToForm() {
   setVal('f_orderNo', ocrOrderNo);
   _syncOrderNoNA();
   setVal('f_qty', ocrQty);
-  const item = window.__qcAiResult?.items?.length === 1 ? window.__qcAiResult.items[0] : null;
+  const selectedItems = typeof window.__QC_OCR_SELECTED_ITEMS === 'function'
+    ? window.__QC_OCR_SELECTED_ITEMS() : window.__qcAiResult?.items || [];
+  const item = selectedItems.length === 1 ? selectedItems[0] : null;
   _markOcrQuantity(ocrQty, item?.unit, item?.weightQuantity === true);
   setVal('f_type', ocrType || '来料');
   setVal('f_remark', ocrRemark);

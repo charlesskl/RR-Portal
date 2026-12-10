@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>兴信 QMS · 品质管理系统</title>
   <!-- 前端库本地自带于 vendor/（#215），触发 qc 重建（#216 修部署映射） -->
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=20261210-ocr-selection-visible" />
   <link rel="stylesheet" href="mobile.css" /><!-- 移动端适配，必须在 style.css 之后 -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
@@ -928,7 +928,7 @@
         </div>
 
         <div style="margin-top:8px"><button type="button" class="btn-secondary" id="btnParseOcrText" onclick="reparseOcrText()">按原文重新提取</button></div>
-        <div id="ocrItemsPreview" hidden style="margin-top:12px;max-height:260px;overflow:auto"></div>
+        <div id="ocrItemsPreview" hidden style="margin-top:12px"></div>
         <!-- 4. 字段提取预览（两列）-->
         <div style="margin-top:10px;font-size:11px;color:var(--text-dim)">
           ⚠ 识别结果仅供参考，请人工确认后再应用到单条录入。
@@ -974,7 +974,7 @@
 <script src="qa-application.js?v=20261118"></script>
 <script src="qc-backend.js?v=20261111-excel-draft"></script><!-- 后端同步层：必须在 app.js 之前 -->
 <script src="app.js?v=20261209-ocr-item-selection"></script>
-<script src="ai-ocr.js?v=20261209-ocr-item-selection"></script><!-- AI(百炼)识别，劫持 startOcr -->
+<script src="ai-ocr.js?v=20261210-ocr-selection-visible"></script><!-- AI(百炼)识别，劫持 startOcr -->
 <script src="mobile.js"></script><!-- 移动端侧栏抽屉交互 -->
 <script>
 /* 切换系统下拉：点击页面其它位置时收起 */

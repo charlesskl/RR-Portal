@@ -291,10 +291,11 @@
     if (preview) {
       var escape = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
       preview.hidden = !items.length;
-      preview.innerHTML = '<div id="ocrSelectionSummary" aria-live="polite" style="padding:8px 0"></div><table class="batch-preview-table"><thead><tr><th><input type="checkbox" id="ocrSelectAll" checked aria-label="全选或取消全部识别行" onchange="setAllOcrItemsIncluded(this.checked)"></th>' + ['订单号（PO）','货号','型号','配件名称','颜色','数量','单位','本单送货数/本单欠数','箱数','备注'].map(function (v) { return '<th>'+v+'</th>'; }).join('') + '</tr></thead><tbody>' + items.map(function (it, index) {
+      preview.innerHTML = '<div class="ocr-selection-toolbar"><span id="ocrSelectionSummary" aria-live="polite"></span><button type="button" class="btn-secondary" onclick="setAllOcrItemsIncluded(true)">全选</button><button type="button" class="btn-secondary" onclick="setAllOcrItemsIncluded(false)">全部取消</button></div><div class="ocr-items-scroll"><table class="batch-preview-table"><thead><tr><th class="ocr-select-cell"><label class="ocr-select-label"><input type="checkbox" id="ocrSelectAll" checked aria-label="全选或取消全部识别行" onchange="setAllOcrItemsIncluded(this.checked)"><span>选择</span></label></th>' + ['订单号（PO）','货号','型号','配件名称','颜色','数量','单位','本单送货数/本单欠数','箱数','备注'].map(function (v) { return '<th>'+v+'</th>'; }).join('') + '</tr></thead><tbody>' + items.map(function (it, index) {
         var orderLabel = (it.orderNo || fields.orderNo || '') + (it.orderNoNeedsReview ? '（需核对完整编号）' : it.orderNoEvidence ? '（图片复核）' : '');
-        return '<tr><td><input type="checkbox" class="ocr-item-select" data-ocr-index="'+index+'" checked aria-label="录入第 '+(index+1)+' 条识别结果" onchange="setOcrItemIncluded('+index+',this.checked)"></td>'+[orderLabel,it.productNo,it.model,/^待核对原(?:文|行)[：:]/.test(it.productName || '') ? '待核对原文' : it.productName,it.color,it.qty,it.unit,it.deliveryBalance,it.cartons,it.remark].map(function (v) { return '<td>'+escape(v || '—')+'</td>'; }).join('')+'</tr>';
-      }).join('')+'</tbody></table>';
+        return '<tr><td class="ocr-select-cell"><label class="ocr-select-label"><input type="checkbox" class="ocr-item-select" data-ocr-index="'+index+'" checked aria-label="录入第 '+(index+1)+' 条识别结果" onchange="setOcrItemIncluded('+index+',this.checked)"><span>录入</span></label></td>'+[orderLabel,it.productNo,it.model,/^待核对原(?:文|行)[：:]/.test(it.productName || '') ? '待核对原文' : it.productName,it.color,it.qty,it.unit,it.deliveryBalance,it.cartons,it.remark].map(function (v) { return '<td>'+escape(v || '—')+'</td>'; }).join('')+'</tr>';
+      }).join('')+'</tbody></table></div>';
+      preview.scrollTop = 0; preview.scrollLeft = 0;
     }
 
     updateOcrSelection(false);

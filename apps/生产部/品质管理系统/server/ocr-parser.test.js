@@ -508,3 +508,39 @@ test('the first production recognition request preserves original table columns 
   assert.match(prompt, /every empty cell, including empty leading cells/);
   assert.match(prompt, /carton counts and remarks/i);
 });
+
+test('standalone sticker and return instructions do not inherit the preceding goods identity', () => {
+  const raw='| 正单PO号 | 货号 | 货名 | 数量 | 已送货数/总单数 | 箱数/总箱数 | 采购单编号 |\n'+
+    '| 450000001-01 | 92150 | 展示架主体 | 1600 | 1600/1600 | 40/40 | PD260001 |\n'+
+    '| | | | | 贴纸*1 | | 退外箱4个 |\n'+
+    '| 450000001-02 | 92150 | 展示架主体 | 520 | 520/520 | 13/13 | PD260002 |\n'+
+    '| | | 贴纸×1 | | | | |\n'+
+    '| | | 退卡板5块 | | | | |';
+  const fields=parse(raw);
+  assert.equal(fields.items.length,2);
+  assert.deepEqual(fields.items.map(row=>[row.productNo,row.qty]),[['92150','1600'],['92150','520']]);
+  assert.ok(fields.items.every(row=>!row.productName.includes('退')&&!row.productName.includes('贴纸')));
+});
+
+test('folding-display instructions with blank identifiers and quantity cells are not separate goods', () => {
+  const raw='| 序号 | 订单单号 | 货号 | 配件名称 | 单位 | 数量 | 钙箱 | 备注 |\n'+
+    '| 1 | PO-260001 | SKU-CDU-12 | 展示架主体 | PCS | 3624/9000 | 302/750 | OK |\n'+
+    '| 2 | | | 折CDU展示架：302个 | | | | |\n'+
+    '| 3 | PO-260002 | SKU-CDU-24 | 展示架主体 | PCS | 10080/50016 | 420/2084 | |\n'+
+    '| 4 | | | 折CDU展示架:420个 | | | | |\n'+
+    '| 5 | | | 退卡板5块 | | | | |';
+  const fields=parse(raw);
+  assert.equal(fields.items.length,2);
+  assert.deepEqual(fields.items.map(row=>[row.productNo,row.qty]),[['SKU-CDU-12','3624'],['SKU-CDU-24','10080']]);
+});
+
+test('real packaging goods retain their own codes, orders or explicit quantity even with instruction-like names', () => {
+  for(const name of ['贴纸*1','退外箱4个','折CDU展示架：302个']) {
+    const withCode=parse(table([['P-REAL',name,'12','个']]));
+    assert.equal(withCode.items.length,1);assert.equal(withCode.items[0].productNo,'P-REAL');
+    const withQuantity=parse(table([['',name,'12','个']]));
+    assert.equal(withQuantity.items.length,1);assert.equal(withQuantity.items[0].qty,'12');
+    const withOrder=parse('|订单号|货号|品名|数量|单位|\n|PO-REAL||'+name+'||个|');
+    assert.equal(withOrder.items.length,1);assert.equal(withOrder.items[0].orderNo,'PO-REAL');
+  }
+});

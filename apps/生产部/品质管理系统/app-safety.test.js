@@ -73,12 +73,16 @@ test('OCR keeps an order number out of the delivery number field', () => {
 test('AI OCR carries the PO number through single and queued entry', () => {
   const previewValues = {};
   const aiWindow = {};
-  const applyFields = loadFunction(aiOcrSource, 'applyFields', {
+  const previewContext = {
     setV: (id, value) => { previewValues[id] = value; },
+    setT: () => {},
     document: { getElementById: () => null },
     window: aiWindow,
     weightRemark: loadFunction(aiOcrSource, 'weightRemark'),
-  });
+  };
+  previewContext.selectedOcrItems = loadFunction(aiOcrSource, 'selectedOcrItems', previewContext);
+  previewContext.updateOcrSelection = loadFunction(aiOcrSource, 'updateOcrSelection', previewContext);
+  const applyFields = loadFunction(aiOcrSource, 'applyFields', previewContext);
 
   applyFields({
     orderNo: 'PO-AI-001',

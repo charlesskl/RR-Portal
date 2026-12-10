@@ -663,3 +663,75 @@ test('manual text reparse uses the same server-cleaned display copy without drop
  x.b.elements.get('ocrRawText').value='goods\n| | |\n|3|?|';x.responses.push(response);await x.b.ctx.reparseOcrText();
  assert.equal(x.value('ocrRawText'),response.displayText);assert.equal(x.b.ctx.__qcAiResult.items.length,2);assert.equal(x.b.ctx.__qcAiResult.items[1].quantityNeedsReview,true);
 });
+
+function selectableResponse() {
+  return {ok:true,fields:{supplier:'Test Supplier',date:'2026-11-03',deliveryNo:'DN-SELECT',items:[
+    {productNo:'P-FIRST',productName:'First goods',qty:'100',orderNo:'PO-FIRST'},
+    {productNo:'P-NOTE',productName:'退外箱2个',qty:'2'},
+    {productNo:'P-LAST',productName:'Last goods',qty:'300',orderNo:'PO-LAST'},
+  ]},rawText:'Full synthetic source including the note'};
+}
+
+test('only checked OCR goods enter the actual save queue and original recognition rows remain available', async () => {
+  const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+  const raw=x.value('ocrRawText');
+  assert.match(x.b.elements.get('ocrItemsPreview').innerHTML,/setOcrItemIncluded\(1,this.checked\)/);
+  x.b.ctx.setOcrItemIncluded(1,false);
+  assert.equal(x.b.ctx.__qcAiResult.items.length,3);assert.equal(x.value('ocrRawText'),raw);
+  assert.equal(x.b.elements.get('btnApplyOcrToForm').textContent,'应用 2 条（逐条录入）');
+  x.b.ctx.applyOcrToForm();
+  assert.deepEqual(Array.from(x.b.ctx.__qcQueue.items,row=>row.productNo),['P-FIRST','P-LAST']);
+  assert.equal(x.b.ctx.saveRecord(),true);assert.equal(x.b.ctx.saveRecord(),true);
+  assert.deepEqual(x.b.json('state.records.map(row=>[row.productNo,row.qty,row.orderNo])'),[
+    ['P-FIRST',100,'PO-FIRST'],['P-LAST',300,'PO-LAST'],
+  ]);
+});
+
+test('all unchecked rows disable apply and cannot create a form or queue, then can be reselected', async () => {
+  const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+  const before=x.b.json('state');x.b.ctx.setAllOcrItemsIncluded(false);
+  assert.equal(x.b.elements.get('btnApplyOcrToForm').disabled,true);
+  assert.equal(x.b.ctx.applyOcrToForm(),false);
+  assert.equal(x.b.ctx.__qcQueue,undefined);assert.deepEqual(x.b.json('state'),before);
+  x.b.ctx.setAllOcrItemsIncluded(true);
+  assert.equal(x.b.elements.get('btnApplyOcrToForm').disabled,false);
+  assert.equal(x.b.ctx.__QC_OCR_SELECTED_ITEMS().length,3);
+});
+
+test('one checked item after excluding the first uses its own identity and quantity in the single form', async () => {
+  const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+  x.b.ctx.setOcrItemIncluded(0,false);x.b.ctx.setOcrItemIncluded(1,false);
+  assert.equal(x.value('ocrProductNo'),'P-LAST');assert.equal(x.value('ocrQty'),'300');
+  x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_productNo'),'P-LAST');assert.equal(x.value('f_orderNo'),'PO-LAST');
+  assert.equal(x.value('f_qty'),'300');assert.equal(x.b.ctx.__qcQueue,undefined);
+  assert.equal(x.b.ctx.saveRecord(),true);
+  assert.deepEqual(x.b.json('state.records.map(row=>[row.productNo,row.qty])'),[['P-LAST',300]]);
+});
+
+test('excluding later rows retains manual corrections to the still-selected first item', async () => {
+  const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+  x.b.elements.get('ocrQty').value='125';x.b.elements.get('ocrOrderNo').value='PO-CORRECTED';
+  x.b.ctx.setOcrItemIncluded(1,false);x.b.ctx.setOcrItemIncluded(2,false);
+  assert.equal(x.value('ocrQty'),'125');x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_qty'),'125');assert.equal(x.value('f_orderNo'),'PO-CORRECTED');
+});
+
+test('one selected weight item keeps its decimal-quantity contract after a multi-item recognition', async () => {
+  const x=fixture();x.upload();const response=selectableResponse();
+  response.fields.items=[response.fields.items[0],{productNo:'WEIGHT',productName:'Weight goods',qty:'1.25',unit:'KG',weightQuantity:true,quantityNeedsReview:true}];
+  x.responses.push(response);await x.b.ctx.startOcr();x.b.ctx.setOcrItemIncluded(0,false);x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_productNo'),'WEIGHT');assert.equal(x.value('f_qty'),'1.25');
+  assert.equal(x.b.elements.get('f_qty').dataset.ocrDecimalQuantity,'1');
+  assert.equal(x.b.ctx.saveRecord(),true);assert.equal(x.b.json('state.records[0].qty'),1.25);
+});
+
+test('new recognition resets row choices and an edited source cannot be applied by changing checkboxes', async () => {
+  const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+  x.b.ctx.setOcrItemIncluded(1,false);assert.equal(x.b.ctx.__QC_OCR_SELECTED_ITEMS().length,2);
+  x.upload('new');x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+  assert.equal(x.b.ctx.__QC_OCR_SELECTED_ITEMS().length,3);
+  x.b.ctx.invalidateOcrText();x.b.ctx.setAllOcrItemsIncluded(true);
+  assert.equal(x.b.elements.get('btnApplyOcrToForm').disabled,true);
+  assert.equal(x.b.ctx.applyOcrToForm(),false);
+});

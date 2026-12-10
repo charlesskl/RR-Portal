@@ -439,6 +439,68 @@ test('healthy routine saves remain quiet and do not install an unload warning', 
   const banner = Array.from(b.elements.values()).find(el => el.id === 'qcSyncNotice'); assert.equal(banner.style.display, 'none');
 });
 
+test('large-history drafts fit remaining origin quota and recover only pending edits, additions and deletions', async () => {
+  let finish;
+  const history = Array.from({ length: 1600 }, (_, i) => ({ ...versioned(i + 1, 'history-' + i), remark: 'confirmed '.repeat(20) }));
+  const b = browser({ handler: url => url.includes('/api/records') ? new Promise(resolve => { finish = resolve; }) : undefined });
+  b.setBootstrap({ ...bootstrap(), records: history, nextId: 10000 }); b.ctx.__QC_BOOTSTRAP(); b.ctx.initData();
+  const local = history.filter(row => row.id !== 20).map(row => row.id === 10 ? { ...row, productNo: 'local-edit' } : row);
+  const added = versioned(9001, 'local-addition'); local.push(added);
+  b.store.set(prefix + 'records', JSON.stringify({ records: local, nextId: 10000 }));
+  b.store.set('unrelated-app', 'keep'); b.ctx.__QC_MARK_DELETED([20]);
+  const used = Array.from(b.store, ([key, value]) => key.length + value.length).reduce((a, n) => a + n, 0), limit = used + 8192;
+  const originalSet = b.ctx.localStorage.setItem;
+  b.ctx.localStorage.setItem = (key, value) => {
+    const size = Array.from(b.store, ([k, v]) => k === key ? 0 : k.length + v.length).reduce((a, n) => a + n, 0) + key.length + value.length;
+    if (size > limit) throw new Error('QuotaExceededError');
+    return originalSet(key, value);
+  };
+  b.messages.length = 0; const pending = b.ctx.__QC_SYNC_NOW(); await tick();
+  const key = prefix + 'pending_records_qc-admin', raw = b.store.get(key);
+  assert.ok(raw && raw.length < 8192); const draft = JSON.parse(raw);
+  assert.deepEqual(draft.state.records.map(row => row.id), [10, 9001]);
+  assert.deepEqual(Object.keys(draft.baseline.versions).sort(), ['10', '20']);
+  assert.deepEqual(draft.deletedIds, [20]); assert.equal(draft.state.nextId, 10000);
+  assert.equal(b.unloadListeners.size, 0); assert.equal(b.messages.length, 0); assert.equal(b.store.get('unrelated-app'), 'keep');
+  finish({ ok: false, status: 500 }); assert.equal(await pending, false);
+  const restored = browser({ authenticated: false, cached: Array.from(b.store) });
+  const remote = history.filter(row => row.id !== 30).map(row => row.id === 11 ? { ...row, productNo: 'remote-edit', updatedAt: '2026-11-06T00:00:00Z' } : row);
+  remote.push(versioned(8001, 'remote-addition'));
+  restored.setBootstrap({ ...bootstrap(), records: remote, nextId: 10000 }); restored.ctx.__QC_BOOTSTRAP(); restored.ctx.initData();
+  assert.equal(restored.ctx.__QC_DRAFT_RECOVERY_BLOCKED, false);
+  assert.equal(restored.run('state.records.find(row=>row.id===10).productNo'), 'local-edit');
+  assert.equal(restored.run('state.records.find(row=>row.id===11).productNo'), 'remote-edit');
+  assert.equal(restored.run('state.records.some(row=>row.id===20||row.id===30)'), false);
+  assert.equal(restored.run('state.records.some(row=>row.id===8001)'), true);
+  assert.equal(restored.calls.filter(call => call.method === 'POST').length, 0);
+  assert.equal(await restored.ctx.__QC_SYNC_NOW(), true);
+  const sent = restored.calls.filter(call => call.method === 'POST').at(-1).parsed;
+  assert.deepEqual(sent.records.map(row=>row.id), [10, 9001]); assert.deepEqual(sent.deletedIds, [20]);
+  assert.deepEqual(sent.newIds, [9001]); assert.equal(restored.store.has(key), false);
+});
+
+test('explicit replacement drafts retain all rows and the complete server baseline', async () => {
+  const history = [versioned(1, 'one'), versioned(2, 'two'), versioned(3, 'three')];
+  const b = browser({ handler: url => url.includes('/api/records') ? { ok: false, status: 500 } : undefined });
+  b.setBootstrap({ ...bootstrap(), records: history }); b.ctx.__QC_BOOTSTRAP();
+  const local = history.slice(0, 2); setPendingRecord(b, local); b.ctx.__QC_FORCE_REPLACE = 1;
+  assert.equal(await b.ctx.__QC_SYNC_NOW(), false);
+  const draft = JSON.parse(b.store.get(prefix + 'pending_records_qc-admin'));
+  assert.deepEqual(draft.state.records, local); assert.deepEqual(Object.keys(draft.baseline.versions), ['1', '2', '3']);
+});
+
+test('confirmed saves do not emit a second error toast while clearing an unprotected draft', async () => {
+  let finish;
+  const b = browser({ handler: url => url.includes('/api/records') ? new Promise(resolve => { finish = resolve; }) : undefined });
+  setPendingRecord(b); failDraftStorage(b); const pending = b.ctx.__QC_SYNC_NOW(); await tick();
+  assert.equal(b.unloadListeners.size, 1); assert.equal(b.messages.length, 1);
+  assert.match(b.messages[0].text, /本地草稿备份失败/); assert.match(b.ctx.__QC_SYNC_NOTICE, /本地草稿备份不可用/);
+  finish({ ok: true, status: 200 }); assert.equal(await pending, true);
+  assert.equal(b.messages.length, 1); assert.equal(b.unloadListeners.size, 0);
+  assert.equal(b.ctx.__QC_SYNC_NOTICE, '服务器已保存修改');
+  assert.equal(b.ctx.document.getElementById('qcSyncNotice').style.display, 'none');
+});
+
 test('only unprotected unacknowledged data installs beforeunload; confirmed saves remove it', async () => {
   let finish;
   const b = browser({ handler: url => url.includes('/api/records') ? new Promise(resolve => { finish = resolve; }) : undefined });
@@ -804,7 +866,7 @@ test('a low unused random draft restores alongside another creator without autom
 
 test('normal HTML selects all matching modern creation-intent and OCR scripts without changing their load order',()=>{
   const html=source('index.html');const scripts=[...html.matchAll(/<script src="(qc-backend|app|ai-ocr)\.js\?v=([^"]+)"/g)].map(m=>[m[1],m[2]]);
-  assert.deepEqual(scripts,[['qc-backend','20261111-excel-draft'],['app','20261209-ocr-item-selection'],['ai-ocr','20261210-ocr-selection-visible']]);
+  assert.deepEqual(scripts,[['qc-backend','20261210-compact-record-draft'],['app','20261209-ocr-item-selection'],['ai-ocr','20261210-ocr-selection-visible']]);
 });
 
 test('a newer volatile draft retains confirmed server defaults after its next write fails', async () => {

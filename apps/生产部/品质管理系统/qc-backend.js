@@ -495,25 +495,25 @@
     return owner && volatileRecordDrafts[owner];
   }
   function draftKey(owner) { return PREFIX + 'pending_records_' + encodeURIComponent(owner); }
+  function draftBaseline(replacement, changedIds, deletedIds) {
+    if (replacement || !recordBaseline) return recordBaseline;
+    var versions = Object.create(null);
+    changedIds.concat(deletedIds).forEach(function (id) {
+      if (Object.prototype.hasOwnProperty.call(recordBaseline.versions, id)) versions[id] = recordBaseline.versions[id];
+    });
+    return { versions: versions, nextId: recordBaseline.nextId };
+  }
   function saveRecordDraft(owner) {
     if (!owner || !window.__QC_AUTH || window.__QC_AUTH.user.username !== owner) return false;
     var draft, previous;
     try {
       var state = JSON.parse(cacheGet(KEY.records) || '{}');
       var changes = pendingRecordChanges(state), deletedIds = window.__QC_PENDING_DELETES.slice();
-      var replacement = window.__QC_FORCE_REPLACE || false, baseline = recordBaseline;
-      if (!replacement && baseline) {
-        // A normal draft needs only pending rows and their conflict-check versions.
-        // Full replacements still need the complete snapshot and baseline.
-        var versions = Object.create(null);
-        changes.map(function (row) { return row.id; }).concat(deletedIds).forEach(function (id) {
-          if (Object.prototype.hasOwnProperty.call(baseline.versions, id)) versions[id] = baseline.versions[id];
-        });
-        baseline = { versions: versions, nextId: baseline.nextId };
-      }
+      var replacement = window.__QC_FORCE_REPLACE || false;
+      var changedIds = changes.map(function (row) { return row.id; });
       draft = { owner: owner, company: COMPANY, revision: recordRevision, token: recordToken,
-        state: replacement ? state : { records: changes, nextId: state.nextId }, baseline: baseline,
-        changedIds: changes.map(function (row) { return row.id; }), deletedIds: deletedIds,
+        state: replacement ? state : { records: changes, nextId: state.nextId },
+        baseline: draftBaseline(replacement, changedIds, deletedIds), changedIds: changedIds, deletedIds: deletedIds,
         deleteRevisions: Object.assign({}, deleteRevisions), nextDeleteRevision: nextDeleteRevision, replacement: replacement };
       try { previous = JSON.parse(localStorage.getItem(draftKey(owner)) || 'null'); } catch (_) {}
       localStorage.setItem(draftKey(owner), JSON.stringify(draft));
@@ -838,6 +838,8 @@
       function acknowledge(ok) {
         // A response from an old actor/session must never clear another actor's draft.
         if (!ok || window.__QC_AUTH !== requestAuth || !window.__QC_AUTH || window.__QC_AUTH.user.username !== owner || draftOwner !== owner || epoch !== recordQueueEpoch) return false;
+        var volatile = volatileRecordDrafts[owner];
+        var pending = volatile && volatile.draft.token === recordToken && volatile.draft.revision === recordRevision ? volatile.draft : null;
         if (replacement) {
           recordBaseline = baselineOf(st);
           recordBaselineSignatures = Object.create(null);
@@ -874,17 +876,17 @@
           confirmation.confirmedDeletedIds.forEach(function (id) {
             delete recordBaseline.versions[id]; delete recordBaselineSignatures[id];
           });
-          var pendingVolatile = volatileRecordDrafts[owner];
-          if (pendingVolatile && pendingVolatile.draft.token === recordToken && pendingVolatile.draft.revision === recordRevision) {
-            pendingVolatile.draft.state.records = applyConfirmedRows(pendingVolatile.draft.state.records);
-          }
+          if (pending) pending.state.records = applyConfirmedRows(pending.state.records);
+        }
+        // A queued edit may outlive the request that first confirms this row's ID or version.
+        if (pending && pending.token !== sentToken) {
+          pending.baseline = draftBaseline(pending.replacement, pending.changedIds, pending.deletedIds);
         }
         window.__QC_PENDING_DELETES = window.__QC_PENDING_DELETES.filter(function (id) {
           var index = deleted.indexOf(id);
           return index === -1 || deleteRevisions[id] !== revisions[index];
         });
         if (replacement && window.__QC_FORCE_REPLACE === replacement) window.__QC_FORCE_REPLACE = false;
-        var volatile = volatileRecordDrafts[owner];
         var acknowledgedVolatile = volatile && volatile.draft.token === sentToken && volatile.draft.revision === sentRevision &&
           recordToken === sentToken && recordRevision === sentRevision && nextDeleteRevision === sentDeleteRevision;
         var draftCleanupFailed = false;

@@ -546,6 +546,32 @@ test('earlier confirmation cannot discard a newer volatile revision', async () =
   requests[1]({ ok: true, status: 200 }); await second; assert.equal(b.unloadListeners.size, 0);
 });
 
+test('newer unsaved change to the same row recovers after the first create was acknowledged', async () => {
+  let finishFirst;
+  let attempts = 0;
+  const b = browser({ handler: url => {
+    if (!url.includes('/api/records')) return;
+    if (++attempts === 1) return new Promise(resolve => { finishFirst = resolve; });
+    return { ok: false, status: 500 };
+  } });
+  setPendingRecord(b);
+  failDraftStorage(b);
+  const first = b.ctx.__QC_SYNC_NOW();
+  await tick();
+  const edited = { ...pendingRecord, productNo: 'later-edit' };
+  setPendingRecord(b, [edited]);
+  const second = b.ctx.__QC_SYNC_NOW();
+  const confirmed = { ...pendingRecord, status: 'pending' };
+  finishFirst({ ok: true, status: 200, json: async () => ({ ok: true, confirmedRecords: [confirmed], confirmedDeletedIds: [] }) });
+  assert.equal(await first, true);
+  assert.equal(await second, false);
+  b.setBootstrap({ ...bootstrap(), records: [confirmed] });
+  b.ctx.__QC_BOOTSTRAP();
+  b.ctx.initData();
+  assert.equal(b.ctx.__QC_DRAFT_RECOVERY_BLOCKED, false);
+  assert.equal(b.run('state.records[0].productNo'), 'later-edit');
+});
+
 test('confirmed volatile save clears only the stale durable draft it superseded', async () => {
   let reject = true;
   const b = browser({ handler: url => url.includes('/api/records') ? Promise.resolve({ ok: !reject, status: reject ? 500 : 200 }) : undefined });

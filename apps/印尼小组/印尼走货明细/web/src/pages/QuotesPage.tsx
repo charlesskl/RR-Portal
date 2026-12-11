@@ -67,6 +67,7 @@ function FillableCell({ rowIndex, field, onFill, children }: FillableCellProps) 
       {children}
       <span
         className="quote-fill-handle"
+        tabIndex={-1}
         draggable
         title="拖动填充相同内容"
         onDragStart={(event) => {

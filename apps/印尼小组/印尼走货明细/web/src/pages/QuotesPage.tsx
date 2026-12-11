@@ -16,6 +16,10 @@ interface Quote {
   notes?: string
 }
 
+// Local snapshot used only to keep an edited quote in the current filter results.
+const filterSource = Symbol('quoteFilterSource')
+type EditableQuote = Quote & { [filterSource]?: Quote }
+
 interface QuoteFilters {
   supplier?: string
   productCode?: string
@@ -63,6 +67,7 @@ function FillableCell({ rowIndex, field, onFill, children }: FillableCellProps) 
       {children}
       <span
         className="quote-fill-handle"
+        tabIndex={-1}
         draggable
         title="拖动填充相同内容"
         onDragStart={(event) => {
@@ -80,7 +85,7 @@ function FillableCell({ rowIndex, field, onFill, children }: FillableCellProps) 
 
 export default function QuotesPage() {
   const { message } = App.useApp()
-  const [rows, setRows] = useState<Quote[]>([])
+  const [rows, setRows] = useState<EditableQuote[]>([])
   const [filter, setFilter] = useState('')
   const [fieldFilters, setFieldFilters] = useState<QuoteFilters>({})
   const [loading, setLoading] = useState(false)
@@ -122,8 +127,16 @@ export default function QuotesPage() {
     } finally { setLoading(false) }
   }
 
-  function patch(i: number, k: keyof Quote, v: any) {
-    setRows((r) => r.map((q, idx) => idx === i ? { ...q, [k]: v } : q))
+  function editQuote(quote: EditableQuote, field: keyof Quote, value: Quote[keyof Quote]): EditableQuote {
+    return {
+      ...quote,
+      [field]: value,
+      [filterSource]: hasActiveFilters ? quote[filterSource] ?? quote : undefined,
+    }
+  }
+
+  function patch(i: number, k: keyof Quote, v: Quote[keyof Quote]) {
+    setRows((r) => r.map((q, idx) => idx === i ? editQuote(q, k, v) : q))
     setDirty(true)
   }
   function add() {
@@ -337,7 +350,8 @@ export default function QuotesPage() {
 
   const filtered = useMemo(() => rows
     .map((q, _i) => ({ q, _i }))
-    .filter(({ q }) => {
+    .filter(({ q: current }) => {
+      const q = current[filterSource] ?? current
       if (fieldFilters.supplier && q.supplier !== fieldFilters.supplier) return false
       if (fieldFilters.productCode && q.productCode !== fieldFilters.productCode) return false
       if (fieldFilters.matName && q.matName !== fieldFilters.matName) return false
@@ -350,19 +364,34 @@ export default function QuotesPage() {
 
   const filterOptions = useMemo(() => {
     const optionsFor = (getValue: (quote: Quote) => string | undefined) => Array.from(new Set(
-      rows.map(getValue).map((value) => (value || '').trim()).filter(Boolean),
+      rows.flatMap((q) => [getValue(q), getValue(q[filterSource] ?? q)])
+        .map((value) => (value || '').trim()).filter(Boolean),
     )).sort((a, b) => a.localeCompare(b, 'zh')).map((value) => ({ value, label: value }))
     return {
       supplier: optionsFor((q) => q.supplier),
       productCode: optionsFor((q) => q.productCode),
       matName: optionsFor((q) => q.matName),
       spec: optionsFor((q) => q.spec),
-      currency: CURR.filter((option) => rows.some((q) => (q.currency || '¥') === option.value)),
+      currency: CURR.filter((option) => rows.some((q) =>
+        (q.currency || '¥') === option.value || ((q[filterSource] ?? q).currency || '¥') === option.value,
+      )),
     }
   }, [rows])
 
   const hasActiveFilters = Boolean(filter || Object.values(fieldFilters).some(Boolean))
+  function refreshFilterSources() {
+    setRows((current) => current.map((q) => q[filterSource] ? { ...q, [filterSource]: undefined } : q))
+  }
+  function changeSearch(value: string) {
+    refreshFilterSources()
+    setFilter(value)
+  }
+  function changeFieldFilter(field: keyof QuoteFilters, value?: string) {
+    refreshFilterSources()
+    setFieldFilters((current) => ({ ...current, [field]: value }))
+  }
   function clearFilters() {
+    refreshFilterSources()
     setFilter('')
     setFieldFilters({})
   }
@@ -376,7 +405,7 @@ export default function QuotesPage() {
     const to = Math.max(sourcePosition, targetPosition)
     const affected = new Set(visibleIndices.slice(from, to + 1))
     const value = rows[sourceIndex]?.[field]
-    setRows((current) => current.map((quote, index) => affected.has(index) ? { ...quote, [field]: value } : quote))
+    setRows((current) => current.map((quote, index) => affected.has(index) ? editQuote(quote, field, value) : quote))
     setDirty(true)
     message.success(`已向${targetPosition > sourcePosition ? '下' : '上'}填充 ${affected.size} 行`)
   }
@@ -400,7 +429,7 @@ export default function QuotesPage() {
         extra={
           <Space wrap>
             <Input.Search allowClear value={filter} placeholder="搜索 供应商/货号/物料/规格/备注" style={{ width: 280 }}
-              onSearch={setFilter} onChange={(e) => setFilter(e.target.value)} />
+              onSearch={changeSearch} onChange={(e) => changeSearch(e.target.value)} />
             <Button onClick={load} disabled={loading}>🔄 重新加载</Button>
             <Button onClick={add}>➕ 新增</Button>
             <Popconfirm title={`删除选中的 ${selKeys.length} 条?`} onConfirm={delSelected} disabled={!selKeys.length}>
@@ -427,19 +456,19 @@ export default function QuotesPage() {
           <Typography.Text strong>筛选：</Typography.Text>
           <Select allowClear showSearch optionFilterProp="label" placeholder="供应商" style={{ width: 220 }}
             value={fieldFilters.supplier} options={filterOptions.supplier}
-            onChange={(value) => setFieldFilters((current) => ({ ...current, supplier: value }))} />
+            onChange={(value) => changeFieldFilter('supplier', value)} />
           <Select allowClear showSearch optionFilterProp="label" placeholder="货号" style={{ width: 150 }}
             value={fieldFilters.productCode} options={filterOptions.productCode}
-            onChange={(value) => setFieldFilters((current) => ({ ...current, productCode: value }))} />
+            onChange={(value) => changeFieldFilter('productCode', value)} />
           <Select allowClear showSearch optionFilterProp="label" placeholder="物料名" style={{ width: 180 }}
             value={fieldFilters.matName} options={filterOptions.matName}
-            onChange={(value) => setFieldFilters((current) => ({ ...current, matName: value }))} />
+            onChange={(value) => changeFieldFilter('matName', value)} />
           <Select allowClear showSearch optionFilterProp="label" placeholder="规格" style={{ width: 160 }}
             value={fieldFilters.spec} options={filterOptions.spec}
-            onChange={(value) => setFieldFilters((current) => ({ ...current, spec: value }))} />
+            onChange={(value) => changeFieldFilter('spec', value)} />
           <Select allowClear placeholder="币种" style={{ width: 130 }}
             value={fieldFilters.currency} options={filterOptions.currency}
-            onChange={(value) => setFieldFilters((current) => ({ ...current, currency: value }))} />
+            onChange={(value) => changeFieldFilter('currency', value)} />
           <Button disabled={!hasActiveFilters} onClick={clearFilters}>清除筛选</Button>
           <Typography.Text type="secondary">显示 {filtered.length} / {rows.length} 条</Typography.Text>
         </Space>

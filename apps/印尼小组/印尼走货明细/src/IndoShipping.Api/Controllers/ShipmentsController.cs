@@ -151,7 +151,7 @@ public class ShipmentsController(ISqlConnectionFactory factory) : ControllerBase
                 try { item["material_snapshot"] = JsonSerializer.Deserialize<JsonElement>(json); }
                 catch (JsonException) { return UnprocessableEntity(new { error = "走货物料快照格式损坏，请核对原资料；尚未修改数据" }); }
             }
-        var dict = (IDictionary<string, object?>)sh!;
+        var dict = new Dictionary<string, object?>((IDictionary<string, object?>)sh!);
         dict["items"] = items;
         if (paged)
         {

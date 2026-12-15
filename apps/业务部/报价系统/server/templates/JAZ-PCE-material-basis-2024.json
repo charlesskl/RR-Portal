@@ -1,0 +1,23 @@
+{
+  "source_file": "JAZ PCE共用基数2024年新.xlsx",
+  "source_sheet": "啤机部分PCE基数",
+  "source_date": "2024-03-18",
+  "price_column": "C",
+  "price_type": "常用价钱",
+  "currency": "USD",
+  "unit": "kg",
+  "material_rates": [
+    {"key":"ABS","aliases":["ABS"],"price_usd_per_kg":2.0439,"source_price_cell":"C3"},
+    {"key":"C-ABS","aliases":["C-ABS","CABS"],"price_usd_per_kg":2.8387,"source_price_cell":"C4"},
+    {"key":"PP","aliases":["PP"],"price_usd_per_kg":1.7,"source_price_cell":"C5"},
+    {"key":"C-PP","aliases":["C-PP","CPP"],"price_usd_per_kg":1.9871,"source_price_cell":"C6"},
+    {"key":"PVC","aliases":["PVC"],"price_usd_per_kg":1.9303,"source_price_cell":"C7"},
+    {"key":"PS","aliases":["PS"],"price_usd_per_kg":3.1263,"source_price_cell":"C8"},
+    {"key":"TPR","aliases":["TPR"],"price_usd_per_kg":4.5703,"source_price_cell":"C9"},
+    {"key":"POM 100P","aliases":["POM100P","POM"],"price_usd_per_kg":3.8369,"source_price_cell":"C10"},
+    {"key":"K料（无腊）","aliases":["K料(无蜡)"],"price_usd_per_kg":3.8044,"source_price_cell":"C11"},
+    {"key":"K料（有腊）","aliases":["K料(有蜡)"],"price_usd_per_kg":2.9264,"source_price_cell":"C12"},
+    {"key":"POE","aliases":["POE"],"price_usd_per_kg":4.8258,"source_price_cell":"C13"},
+    {"key":"HDPE","aliases":["HDPE"],"price_usd_per_kg":2.271,"source_price_cell":"C14"}
+  ]
+}

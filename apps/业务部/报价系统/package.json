@@ -5,7 +5,8 @@
   "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
-    "dev": "node --watch server/server.js"
+    "dev": "node --watch server/server.js",
+    "test:jaz": "node --test tests/jaz-model.test.js tests/jaz-parser.test.js tests/jaz-exporter.test.js tests/jaz-api.test.js"
   },
   "keywords": [],
   "author": "",

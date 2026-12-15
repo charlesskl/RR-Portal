@@ -49,3 +49,19 @@ jobs:
             exit 1
           fi
           echo "[OK] quotation.db 未改"
+
+  jaz:
+    name: JAZ import, pricing and template export
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/业务部/报价系统
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/业务部/报价系统/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:jaz

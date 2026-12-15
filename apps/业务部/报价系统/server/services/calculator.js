@@ -1,4 +1,6 @@
 const { getDb } = require('./db');
+const { loadJazModel } = require('./jaz-storage');
+const { calculateJazModel } = require('./jaz-model');
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -273,6 +275,9 @@ function recalculate(versionId) {
   // Load all version data
   const version = db.prepare('SELECT * FROM QuoteVersion WHERE id = ?').get(versionId);
   if (!version) throw new Error(`Version ${versionId} not found`);
+  if (version.format_type === 'jaz') {
+    return { versionId, ...calculateJazModel(loadJazModel(db, versionId)) };
+  }
 
   const params = db.prepare('SELECT * FROM QuoteParams WHERE version_id = ?').get(versionId) || {};
   const materialPrices = db.prepare('SELECT * FROM MaterialPrice WHERE version_id = ?').all(versionId);

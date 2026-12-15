@@ -1,0 +1,73 @@
+{
+  "source_file": "JAZ PCE共用基数2024年新.xlsx",
+  "source_sheet": "啤机部分PCE基数",
+  "source_date": "2024-03-18",
+  "price_column": "C",
+  "price_type": "常用价钱",
+  "currency": "USD",
+  "machine_rates": [
+    {
+      "key": "80A",
+      "label": "80A",
+      "rate_usd_per_hour": 25.0104733975702,
+      "source_label_cell": "B15",
+      "source_rate_cell": "C15"
+    },
+    {
+      "key": "60A",
+      "label": "60A",
+      "rate_usd_per_hour": 19.4176790950985,
+      "source_label_cell": "B16",
+      "source_rate_cell": "C16"
+    },
+    {
+      "key": "32A",
+      "label": "32A (400T)",
+      "rate_usd_per_hour": 15.4587,
+      "source_label_cell": "B17",
+      "source_rate_cell": "C17"
+    },
+    {
+      "key": "24A",
+      "label": "24A (260T)",
+      "rate_usd_per_hour": 13.6399545155306,
+      "source_label_cell": "B18",
+      "source_rate_cell": "C18"
+    },
+    {
+      "key": "20A",
+      "label": "20A (200T)",
+      "rate_usd_per_hour": 12.0653540008379,
+      "source_label_cell": "B19",
+      "source_rate_cell": "C19"
+    },
+    {
+      "key": "14A",
+      "label": "14A (150T)",
+      "rate_usd_per_hour": 10.37,
+      "source_label_cell": "B20",
+      "source_rate_cell": "C20"
+    },
+    {
+      "key": "12A",
+      "label": "12A (120T)",
+      "rate_usd_per_hour": 8.05,
+      "source_label_cell": "B21",
+      "source_rate_cell": "C21"
+    },
+    {
+      "key": "10A",
+      "label": "10A (80T)",
+      "rate_usd_per_hour": 8.05,
+      "source_label_cell": "B22",
+      "source_rate_cell": "C22"
+    },
+    {
+      "key": "7A",
+      "label": "7A (60T)",
+      "rate_usd_per_hour": 8.05,
+      "source_label_cell": "B23",
+      "source_rate_cell": "C23"
+    }
+  ]
+}

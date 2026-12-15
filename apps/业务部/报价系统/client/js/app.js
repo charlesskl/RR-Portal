@@ -429,20 +429,27 @@ const app = (() => {
         <button class="btn ${isFinal ? 'btn-success' : 'btn-outline'}" id="btnToggleFinal" title="${isFinal ? '点击改为草稿' : '点击标记为定稿'}">
           ${isFinal ? '✓ 定稿' : '草稿'}
         </button>
-        ${isJaz ? '' : '<button class="btn btn-primary" id="btnTranslateAll">自动翻译英文</button>'}
+        <button class="btn btn-primary" id="btnTranslateAll" ${isJaz && isFinal ? 'disabled title="已定稿，可直接导出双语表"' : ''}>${isJaz ? '中英翻译' : '自动翻译英文'}</button>
         <button class="btn btn-export" id="btnExport">${isJaz ? '导出JAZ报客表' : '导出 Excel'}</button>
       </div>
     `;
     document.getElementById('btnTranslateAll')?.addEventListener('click', async () => {
+      const versionId = currentVersionId;
+      const button = document.getElementById('btnTranslateAll');
+      button.disabled = true;
       try {
+        if (isJaz && typeof tab_jaz_quote !== 'undefined') await tab_jaz_quote.save(versionId, false);
         showToast('正在翻译，请稍候...', 'info');
-        const r = await fetch(`/api/versions/${currentVersionId}/translate-all`, { method: 'POST' });
+        const r = await fetch(`/api/versions/${versionId}/translate-all`, { method: 'POST' });
         const d = await r.json();
         if (!r.ok) throw new Error(d.error);
         showToast(`已翻译 ${d.translated} 条名称`, 'success');
-        versionData = await api.getVersion(currentVersionId);
-        renderCurrentTab();
+        if (currentVersionId === versionId) {
+          versionData = await api.getVersion(versionId);
+          renderCurrentTab();
+        }
       } catch (e) { showToast('翻译失败: ' + e.message, 'error'); }
+      finally { button.disabled = false; }
     });
     document.getElementById('btnExport').addEventListener('click', async () => {
       const versionId = currentVersionId;

@@ -4,6 +4,7 @@ const { recalculate } = require('../services/calculator');
 const crypto = require('crypto');
 const { loadJazModel, parseJazJson } = require('../services/jaz-storage');
 const { calculateJazModel } = require('../services/jaz-model');
+const { translateJazModel } = require('../services/jaz-translation');
 
 // Complete JAZ cost document endpoints.
 router.get('/:id/jaz', (req, res) => {
@@ -534,6 +535,16 @@ router.post('/:id/translate-all', async (req, res) => {
     const version = getVersion(db, req.params.id);
     if (!version) return res.status(404).json({ error: 'Version not found' });
     const vid = req.params.id;
+    if (version.format_type === 'jaz') {
+      if (version.status === 'final') return res.status(409).json({ error: 'JAZ 报价已定稿，可直接导出双语表；保存翻译请先改为草稿' });
+      const translated = await translateJazModel(loadJazModel(db, vid));
+      // Translation can take time. Re-read the current document so concurrent
+      // cost/header edits are never overwritten by this text-only operation.
+      const current = loadJazModel(db, vid);
+      current.translations = { ...(current.translations || {}), ...translated.model.translations };
+      db.prepare('UPDATE QuoteParams SET jaz_json = ? WHERE version_id = ?').run(JSON.stringify(current), vid);
+      return res.json({ translated: translated.translated, total: translated.total });
+    }
 
     // 用阿里云百炼（Bailian）OpenAI 兼容端点 + Qwen 文本模型做翻译。
     // API key 由 docker-compose 注入（BAOJIA_BAILIAN_API_KEY → 容器内 BAILIAN_API_KEY），
@@ -644,7 +655,7 @@ router.post('/:id/translate-all', async (req, res) => {
 
     res.json({ translated: total });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 

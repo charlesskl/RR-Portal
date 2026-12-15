@@ -359,6 +359,7 @@ test('final JAZ quotes retain manual edits on reimport and reject stale saves un
   for (const route of ['/params', '/jaz']) {
     assert.equal((await json(url + route, 'PUT', { jaz_json: example() })).status, 409);
   }
+  assert.equal((await json(url + '/translate-all', 'POST', {})).status, 409);
   const after = (await json(url)).body;
   assert.equal(after.status, 'final');
   assert.deepEqual(after.jaz, before.jaz);
@@ -366,4 +367,25 @@ test('final JAZ quotes retain manual edits on reimport and reject stale saves un
   assert.equal((await json(url, 'PUT', { status: 'draft' })).status, 200);
   assert.equal((await json(url + '/params', 'PUT', { jaz_json: model })).status, 200);
   assert.equal(importJazModel(db, { model: example(), sheetName: 'Main' }).versionId, original.versionId);
+});
+
+test('JAZ translation action persists only English text and export includes both languages',async()=>{
+  const m=example('JAZ-BILINGUAL');m.blocks.plastic[0].description='前壳';m.blocks.plastic[0].mold_no='M01';
+  m.blocks.purchased[0].description='螺丝';m.header.packaging_method='开窗盒';
+  const imported=importJazModel(db,{model:m,sheetName:'Main'});
+  const id=imported.versionId;const before=(await json(`/api/versions/${id}/calculate`)).body.totals;
+  const original=JSON.parse(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(id).jaz_json);
+  const translated=await json(`/api/versions/${id}/translate-all`,'POST',{});
+  assert.equal(translated.status,200);assert.equal(translated.body.total,3);
+  const saved=JSON.parse(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(id).jaz_json);
+  assert.equal(saved.translations['前壳'],'Front shell');delete saved.translations;assert.deepEqual(saved,original);
+  assert.deepEqual((await json(`/api/versions/${id}/calculate`)).body.totals,before);
+  const ExcelJS=require('exceljs'),wb=new ExcelJS.Workbook();
+  const exported=await fetch(base+`/api/export/${id}`);assert.equal(exported.status,200);
+  await wb.xlsx.load(Buffer.from(await exported.arrayBuffer()));
+  assert.equal(wb.getWorksheet('PCE').getCell('B10').value,'前壳\nFront shell');
+  assert.equal(wb.getWorksheet('PCE').getCell('A51').value,'螺丝\nScrews');
+  assert.equal(wb.getWorksheet('tool plan').getCell('C5').value,'Front shell');
+  assert.equal(wb.getWorksheet('tool plan').getCell('D5').value,'前壳');
+  assert.equal(wb.getWorksheet('PCE').getCell('Q131').result,before.final_usd);
 });

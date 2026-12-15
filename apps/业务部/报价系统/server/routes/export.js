@@ -4,6 +4,7 @@ const { exportSpinVersion } = require('../services/spin-exporter');
 const { getDb } = require('../services/db');
 const { exportJazVersion } = require('../services/jaz-exporter');
 const { loadJazModel } = require('../services/jaz-storage');
+const { translateJazModel } = require('../services/jaz-translation');
 
 // GET /:versionId — export version as Excel workbook
 router.get('/:versionId', async (req, res) => {
@@ -21,7 +22,8 @@ router.get('/:versionId', async (req, res) => {
 
     let buffer;
     if (version.format_type === 'jaz') {
-      buffer = await exportJazVersion(jazModel);
+      const translated = await translateJazModel(jazModel);
+      buffer = await exportJazVersion(translated.model);
     } else if (version.format_type === 'spin') {
       buffer = await exportSpinVersion(req.params.versionId);
     } else {

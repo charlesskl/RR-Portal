@@ -540,9 +540,14 @@ router.post('/:id/translate-all', async (req, res) => {
       const translated = await translateJazModel(loadJazModel(db, vid));
       // Translation can take time. Re-read the current document so concurrent
       // cost/header edits are never overwritten by this text-only operation.
-      const current = loadJazModel(db, vid);
-      current.translations = { ...(current.translations || {}), ...translated.model.translations };
-      db.prepare('UPDATE QuoteParams SET jaz_json = ? WHERE version_id = ?').run(JSON.stringify(current), vid);
+      db.transaction(() => {
+        const latest = getVersion(db, vid);
+        if (!latest) throw Object.assign(new Error('Version not found'), { status: 404 });
+        if (latest.status === 'final') throw Object.assign(new Error('JAZ 报价已定稿，翻译未写入；可直接导出双语表'), { status: 409 });
+        const current = loadJazModel(db, vid);
+        current.translations = { ...(current.translations || {}), ...translated.model.translations };
+        db.prepare('UPDATE QuoteParams SET jaz_json = ? WHERE version_id = ?').run(JSON.stringify(current), vid);
+      })();
       return res.json({ translated: translated.translated, total: translated.total });
     }
 

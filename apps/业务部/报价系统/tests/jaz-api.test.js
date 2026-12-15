@@ -389,3 +389,35 @@ test('JAZ translation action persists only English text and export includes both
   assert.equal(wb.getWorksheet('tool plan').getCell('D5').value,'前壳');
   assert.equal(wb.getWorksheet('PCE').getCell('Q131').result,before.final_usd);
 });
+
+test('translation retains concurrent edits and cannot write a quote finalized during the service request', {timeout: 5000}, async t=>{
+  const nativeFetch=global.fetch, oldKey=process.env.BAILIAN_API_KEY;
+  process.env.BAILIAN_API_KEY='synthetic-test-key';
+  t.after(()=>{global.fetch=nativeFetch;if(oldKey===undefined)delete process.env.BAILIAN_API_KEY;else process.env.BAILIAN_API_KEY=oldKey;});
+  for(const finalize of [false,true]){
+    const m=example(finalize?'TRANSLATE-FINAL-RACE':'TRANSLATE-EDIT-RACE');m.blocks.plastic[0].description='自定义测试部件';
+    const v=importJazModel(db,{model:m,sheetName:'Main'});const url=`/api/versions/${v.versionId}`;
+    let entered,release;const started=new Promise(resolve=>entered=resolve), response=new Promise(resolve=>release=resolve);
+    global.fetch=(url,options)=>{
+      if(String(url).startsWith('http://127.0.0.1:'))return nativeFetch(url,options);
+      entered();return response;
+    };
+    const pending=json(url+'/translate-all','POST',{});await started;
+    if(finalize)assert.equal((await json(url,'PUT',{status:'final'})).status,200);
+    else{
+      const current=(await json(url)).body.jaz;current.blocks.purchased[0].unit_price_hkd=7;
+      assert.equal((await json(url+'/jaz','PUT',{jaz_json:current})).status,200);
+    }
+    const before=db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(v.versionId).jaz_json;
+    release({ok:true,json:async()=>({choices:[{message:{content:'["Custom test part"]'}}]})});
+    const result=await pending;assert.equal(result.status,finalize?409:200);
+    const saved=db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(v.versionId).jaz_json;
+    if(finalize)assert.equal(saved,before);
+    else{
+      const parsed=JSON.parse(saved);assert.equal(parsed.blocks.purchased[0].unit_price_hkd,7);
+      assert.equal(parsed.translations['自定义测试部件'],'Custom test part');delete parsed.translations;
+      assert.deepEqual(parsed,JSON.parse(before));
+    }
+    global.fetch=nativeFetch;
+  }
+});

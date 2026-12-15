@@ -169,6 +169,11 @@ const tab_jaz_quote = (() => {
     </form>`;
 
     const form = ctx.container.querySelector('[data-jaz-form]');
+    if (ctx.data.status === 'final') {
+      form.querySelectorAll('input,select,button').forEach(element => { element.disabled = true; });
+      form.querySelector('[data-jaz-status]').textContent = '已定稿，如需修改请先复制版本或改为草稿';
+      return;
+    }
     if (ctx.model.pricing.cycle_time_basis === 'target_qty_22h_105') {
       form.querySelectorAll('[data-block="plastic"][data-field="cycle_time_sec"]').forEach(element => { element.readOnly = true; });
     }
@@ -304,5 +309,10 @@ const tab_jaz_quote = (() => {
     }
   }
 
-  return { render, save };
+  function hasPendingEdits(itemNo, sheetName) {
+    return [...editors.values()].some(ctx => (ctx.dirty || ctx.pending)
+      && ctx.model.header.item_no === itemNo && ctx.data.source_sheet === sheetName);
+  }
+
+  return { render, save, hasPendingEdits };
 })();

@@ -62,6 +62,9 @@ function importJazModel(db, parsed, fields = {}) {
     }
     let versionId;
     if (versions[0]) {
+      if (versions[0].status === 'final') {
+        throw badRequest('该工作表对应的 JAZ 报价已定稿，不能覆盖。请另存为不同工作表名称，或先将原版改为草稿。', 409);
+      }
       versionId = versions[0].id;
       db.prepare(`UPDATE QuoteVersion SET version_name = ?, date_code = ?, quote_date = ?, status = 'draft', updated_at = ? WHERE id = ?`)
         .run(date || sheetName, date, date, now, versionId);

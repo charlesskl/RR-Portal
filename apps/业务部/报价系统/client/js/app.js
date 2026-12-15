@@ -457,10 +457,14 @@ const app = (() => {
     });
     document.getElementById('btnToggleFinal').addEventListener('click', async () => {
       const newStatus = isFinal ? 'draft' : 'final';
+      const versionId = currentVersionId;
       try {
-        await api.updateVersion(currentVersionId, { status: newStatus });
+        if (isJaz && !isFinal) await tab_jaz_quote.save(versionId, false);
+        await api.updateVersion(versionId, { status: newStatus });
+        if (versionId !== currentVersionId) return;
         versionData.status = newStatus;
-        renderInfoBar(versionData);
+        if (isJaz) await refresh();
+        else renderInfoBar(versionData);
         await loadVersionsForProduct(currentProductId);
         showToast(newStatus === 'final' ? '已标记为定稿' : '已改为草稿', 'success');
       } catch (e) { showToast('状态更新失败: ' + e.message, 'error'); }
@@ -648,6 +652,8 @@ const app = (() => {
   }
 
   function showImportStep(step, client) {
+    jazPreviewSequence++;
+    document.getElementById('jazImportMapping')?.remove();
     const step1 = document.getElementById('importStep1');
     const step2 = document.getElementById('importStep2');
     const dot1  = document.getElementById('importStep1Dot');
@@ -732,6 +738,10 @@ const app = (() => {
         return;
       }
       if (location) {
+        if (forceFormat !== 'jaz') throw new Error('客户已切换，请重新选择文件');
+        if (tab_jaz_quote.hasPendingEdits(location.quote.item_no, location.sheetName)) {
+          throw new Error('该工作表还有未保存的修改，请先保存并核对后再导入');
+        }
         fd.append('layout', JSON.stringify(location.layout));
         fd.append('sheetName', location.sheetName);
         fd.append('sourceHash', location.sourceHash);

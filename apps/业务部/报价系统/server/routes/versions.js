@@ -245,6 +245,7 @@ router.put(['/:id/params', '/:id/jaz'], (req, res) => {
     }
     if (body.jaz_json !== undefined) {
       if (version.format_type !== 'jaz') return res.status(400).json({ error: 'JAZ 资料只能保存到 JAZ 版本' });
+      if (version.status === 'final') return res.status(409).json({ error: 'JAZ 报价已定稿，请先复制版本或改为草稿' });
       const model = parseJazJson(body.jaz_json);
       const product = db.prepare('SELECT item_no FROM Product WHERE id = ?').get(version.product_id);
       if (model.header.item_no !== product.item_no) return res.status(400).json({ error: 'JAZ 版本货号必须与所属产品一致' });

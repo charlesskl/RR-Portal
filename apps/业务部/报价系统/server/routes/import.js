@@ -35,8 +35,11 @@ router.post('/', upload.single('file'), async (req, res) => {
   fs.writeFileSync(tmpPath, req.file.buffer);
 
   try {
-    if (req.body.force_format === 'jaz' || (!req.body.force_format && isJazClient(req.body.client))) {
-      if (req.body.sourceHash && req.body.sourceHash !== crypto.createHash('sha256').update(req.file.buffer).digest('hex')) {
+    if (req.body.force_format === 'jaz' || isJazClient(req.body.client)) {
+      if ((req.body.client && !isJazClient(req.body.client)) || (req.body.force_format && req.body.force_format !== 'jaz')) {
+        return res.status(400).json({ error: 'JAZ 客户与报价格式不一致，请重新选择客户' });
+      }
+      if (!req.body.sourceHash || req.body.sourceHash !== crypto.createHash('sha256').update(req.file.buffer).digest('hex')) {
         return res.status(409).json({ error: '文件与已确认的预览不同，请重新识别确认' });
       }
       const parsed = await parseJazWorkbook(req.file.buffer, req.body);

@@ -164,6 +164,12 @@ test('location preview writes nothing, changed files are rejected, and confirmed
   const previewResponse=await fetch(base+'/api/import/jaz-preview',{method:'POST',body:form()});
   assert.equal(previewResponse.status,200);const preview=await previewResponse.json();assert.equal(preview.canImport,true,preview.error);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM Product').get().n,0);
+  const missing=form();missing.append('force_format','jaz');
+  assert.equal((await fetch(base+'/api/import',{method:'POST',body:missing})).status,409);
+  for (const [client, format] of [['TOMY','jaz'], ['JAZ','spin']]) {
+    const mixed=form();mixed.append('client',client);mixed.append('force_format',format);mixed.append('sourceHash',preview.sourceHash);
+    assert.equal((await fetch(base+'/api/import',{method:'POST',body:mixed})).status,400);
+  }
   const bad=form();bad.append('force_format','jaz');bad.append('sourceHash','different-file');
   assert.equal((await fetch(base+'/api/import',{method:'POST',body:bad})).status,409);
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM Product').get().n,0);
@@ -337,4 +343,27 @@ test('assembly and inspection export together while fixture edits stay saved and
   data.jaz.blocks.labor[3].unit_price_hkd=1000;delete data.jaz.pricing.labor_cost_basis;
   assert.equal((await json(`/api/versions/${v.versionId}/params`,'PUT',{jaz_json:data.jaz})).status,200);
   data=(await json(`/api/versions/${v.versionId}`)).body;assert.equal(data.jaz.blocks.labor[3].unit_price_hkd,1000);assert.equal(data.jazSummary.totals.final_usd,original);
+});
+
+test('final JAZ quotes retain manual edits on reimport and reject stale saves until reopened', async () => {
+  const original = importJazModel(db, { model: example(), sheetName: 'Main' });
+  const url = '/api/versions/' + original.versionId;
+  const model = (await json(url)).body.jaz;
+  model.header.customer_item_no = 'CUSTOMER-LOCKED';
+  assert.equal((await json(url + '/params', 'PUT', { jaz_json: model })).status, 200);
+  assert.equal((await json(url, 'PUT', { status: 'final' })).status, 200);
+  const before = (await json(url)).body;
+  assert.equal(before.status, 'final');
+  assert.equal(before.jaz.header.customer_item_no, 'CUSTOMER-LOCKED');
+  assert.throws(() => importJazModel(db, { model: example(), sheetName: 'Main' }), e => e.status === 409);
+  for (const route of ['/params', '/jaz']) {
+    assert.equal((await json(url + route, 'PUT', { jaz_json: example() })).status, 409);
+  }
+  const after = (await json(url)).body;
+  assert.equal(after.status, 'final');
+  assert.deepEqual(after.jaz, before.jaz);
+  assert.equal((await fetch(base + '/api/export/' + original.versionId)).status, 200);
+  assert.equal((await json(url, 'PUT', { status: 'draft' })).status, 200);
+  assert.equal((await json(url + '/params', 'PUT', { jaz_json: model })).status, 200);
+  assert.equal(importJazModel(db, { model: example(), sheetName: 'Main' }).versionId, original.versionId);
 });

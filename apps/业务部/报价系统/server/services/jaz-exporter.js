@@ -8,6 +8,8 @@ const { usesCostConversion, costUsd } = require('./jaz-currency');
 const { decorationOperationCount } = require('./jaz-decoration');
 const { laborTemplateRow, fabricMetadata, electronicDisplayRows, preserveTemplateNormalFont } = require('./jaz-template-format');
 
+const { applyJazBilingual } = require('./jaz-bilingual-format');
+
 const TEMPLATE = path.join(__dirname, '../templates/JAZ-PCE-template.xlsx');
 const BLOCKS = {
   plastic: { start: 10, end: 35, total: 36, summary: 121 },
@@ -365,6 +367,7 @@ async function buildJazWorkbook(model, options = {}) {
       item.slides, item.gate, null, item.tooling_remarks || item.machine_type];
     values.forEach((value, col) => { text(tools, tools.getCell(index + 5, col + 1).address, value); });
   });
+  applyJazBilingual(workbook, model, calculated, toolPlan);
   removeParameterSheet(workbook, parameters);
   workbook.calcProperties = { fullCalcOnLoad: true, forceFullCalc: true };
   Object.defineProperty(workbook, 'jazCalculation', { value: calculated });

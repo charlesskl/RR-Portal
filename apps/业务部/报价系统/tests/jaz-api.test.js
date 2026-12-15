@@ -359,6 +359,7 @@ test('final JAZ quotes retain manual edits on reimport and reject stale saves un
   for (const route of ['/params', '/jaz']) {
     assert.equal((await json(url + route, 'PUT', { jaz_json: example() })).status, 409);
   }
+  assert.equal((await json(url + '/translate-all', 'POST', {})).status, 409);
   const after = (await json(url)).body;
   assert.equal(after.status, 'final');
   assert.deepEqual(after.jaz, before.jaz);
@@ -366,4 +367,77 @@ test('final JAZ quotes retain manual edits on reimport and reject stale saves un
   assert.equal((await json(url, 'PUT', { status: 'draft' })).status, 200);
   assert.equal((await json(url + '/params', 'PUT', { jaz_json: model })).status, 200);
   assert.equal(importJazModel(db, { model: example(), sheetName: 'Main' }).versionId, original.versionId);
+});
+
+test('JAZ translation action persists only English text and export includes both languages',async()=>{
+  const m=example('JAZ-BILINGUAL');m.blocks.plastic[0].description='前壳';m.blocks.plastic[0].mold_no='M01';
+  m.blocks.purchased[0].description='螺丝';m.header.packaging_method='开窗盒';
+  const imported=importJazModel(db,{model:m,sheetName:'Main'});
+  const id=imported.versionId;const before=(await json(`/api/versions/${id}/calculate`)).body.totals;
+  const original=JSON.parse(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(id).jaz_json);
+  const translated=await json(`/api/versions/${id}/translate-all`,'POST',{});
+  assert.equal(translated.status,200);assert.equal(translated.body.total,3);
+  const saved=JSON.parse(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(id).jaz_json);
+  assert.equal(saved.translations['前壳'],'Front shell');delete saved.translations;assert.deepEqual(saved,original);
+  assert.deepEqual((await json(`/api/versions/${id}/calculate`)).body.totals,before);
+  const ExcelJS=require('exceljs'),wb=new ExcelJS.Workbook();
+  const exported=await fetch(base+`/api/export/${id}`);assert.equal(exported.status,200);
+  await wb.xlsx.load(Buffer.from(await exported.arrayBuffer()));
+  assert.equal(wb.getWorksheet('PCE').getCell('B10').value,'前壳\nFront shell');
+  assert.equal(wb.getWorksheet('PCE').getCell('A51').value,'螺丝\nScrews');
+  assert.equal(wb.getWorksheet('tool plan').getCell('C5').value,'Front shell');
+  assert.equal(wb.getWorksheet('tool plan').getCell('D5').value,'前壳');
+  assert.equal(wb.getWorksheet('PCE').getCell('Q131').result,before.final_usd);
+});
+
+test('translation retains concurrent edits and cannot write a quote finalized during the service request', {timeout: 5000}, async t=>{
+  const nativeFetch=global.fetch, oldKey=process.env.BAILIAN_API_KEY;
+  process.env.BAILIAN_API_KEY='synthetic-test-key';
+  t.after(()=>{global.fetch=nativeFetch;if(oldKey===undefined)delete process.env.BAILIAN_API_KEY;else process.env.BAILIAN_API_KEY=oldKey;});
+  for(const change of ['price','final','rename']){
+    const m=example('TRANSLATE-RACE-'+change);m.blocks.plastic[0].description='自定义测试部件';
+    const v=importJazModel(db,{model:m,sheetName:'Main'});const url=`/api/versions/${v.versionId}`;
+    let entered,release;const started=new Promise(resolve=>entered=resolve), response=new Promise(resolve=>release=resolve);
+    global.fetch=(url,options)=>{
+      if(String(url).startsWith('http://127.0.0.1:'))return nativeFetch(url,options);
+      entered();return response;
+    };
+    const pending=json(url+'/translate-all','POST',{});await started;
+    if(change==='final')assert.equal((await json(url,'PUT',{status:'final'})).status,200);
+    else{
+      const current=(await json(url)).body.jaz;
+      if(change==='rename') current.blocks.plastic[0].description='新零件';
+      else current.blocks.purchased[0].unit_price_hkd=7;
+      assert.equal((await json(url+'/jaz','PUT',{jaz_json:current})).status,200);
+    }
+    const before=db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(v.versionId).jaz_json;
+    release({ok:true,json:async()=>({choices:[{message:{content:'["Custom test part"]'}}]})});
+    const result=await pending;assert.equal(result.status,change==='price'?200:409);
+    const saved=db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(v.versionId).jaz_json;
+    if(change!=='price')assert.equal(saved,before);
+    else{
+      const parsed=JSON.parse(saved);assert.equal(parsed.blocks.purchased[0].unit_price_hkd,7);
+      assert.equal(parsed.translations['自定义测试部件'],'Custom test part');delete parsed.translations;
+      assert.deepEqual(parsed,JSON.parse(before));
+    }
+    global.fetch=nativeFetch;
+  }
+});
+
+test('saving translations must not migrate a legacy draft or rewrite its stored price and cycle',async()=>{
+  const model=example('JAZ-LEGACY');
+  model.blocks.plastic[0].description='前壳';
+  const {versionId}=importJazModel(db,{model,sheetName:'Main'});
+  const load=()=>JSON.parse(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(versionId).jaz_json);
+  const legacy=load();
+  delete legacy.pricing.cycle_time_basis;
+  delete legacy.pricing.material_conversion;
+  legacy.blocks.plastic[0].cycle_time_sec=77;
+  db.prepare('UPDATE QuoteParams SET jaz_json=? WHERE version_id=?').run(JSON.stringify(legacy),versionId);
+  const result=await json('/api/versions/'+versionId+'/translate-all','POST',{});
+  assert.equal(result.status,200);
+  const next=load();
+  assert.equal(next.translations['前壳'],'Front shell');
+  delete next.translations;
+  assert.deepEqual(next,legacy);
 });

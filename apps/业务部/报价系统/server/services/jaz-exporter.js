@@ -367,7 +367,7 @@ async function buildJazWorkbook(model, options = {}) {
       item.slides, item.gate, null, item.tooling_remarks || item.machine_type];
     values.forEach((value, col) => { text(tools, tools.getCell(index + 5, col + 1).address, value); });
   });
-  applyJazBilingual(workbook, model, calculated);
+  applyJazBilingual(workbook, model, calculated, toolPlan);
   removeParameterSheet(workbook, parameters);
   workbook.calcProperties = { fullCalcOnLoad: true, forceFullCalc: true };
   Object.defineProperty(workbook, 'jazCalculation', { value: calculated });

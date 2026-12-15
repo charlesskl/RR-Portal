@@ -1,7 +1,8 @@
 'use strict';
 
-const { validateJazModel } = require('./jaz-model');
+const { validateJazModel, JAZ_BLOCKS } = require('./jaz-model');
 const { laborTemplateRow } = require('./jaz-template-format');
+const { isProductionFixture } = require('./jaz-labor');
 const han = /\p{Script=Han}/u;
 const keyOf = value => String(value ?? '').normalize('NFKC').trim();
 // Stable manufacturing terms work without an external translation request.
@@ -35,11 +36,30 @@ function failure(message, status = 502) {
   return Object.assign(new Error(`JAZ中英翻译: ${message}`), { status, code: 'JAZ_TRANSLATION' });
 }
 function validEnglish(value) { return typeof value === 'string' && /[A-Za-z]/.test(value) && !han.test(value) && value.length <= 1200; }
+// Apply the same checks to saved entries, local terms and provider responses.
+// A global count would accept e.g. both sizes on part A and no size on part B.
+function translationError(source, value) {
+  if (!validEnglish(value)) return '部分名称未完成英文翻译，请重试。';
+  const split = s => keyOf(s).split('/').filter(v => v.trim());
+  const original = split(source), parts = split(value);
+  if (original.length !== parts.length) return '多部件名称的英文分项不完整，请重试。';
+  const numbers = s => (s.match(/\d+(?:\.\d+)?/g) || []).join('|');
+  if (original.some((s,i) => numbers(s) !== numbers(parts[i]))) return '英文未保留对应部件的规格数字，请重试。';
+  return '';
+}
+function validateBatch(texts, output) {
+  if (!Array.isArray(output) || output.length !== texts.length) throw failure('部分名称未完成英文翻译，请重试。');
+  for (let i=0; i<texts.length; i++) {
+    const problem = translationError(texts[i], output[i]);
+    if (problem) throw failure(problem);
+  }
+  return output.map(v => v.trim());
+}
 function englishText(source, translations = {}) {
   const key = keyOf(source);
   if (!han.test(key)) return source ?? '';
-  const translated = Object.hasOwn(translations, key) ? translations[key] : GLOSSARY[key];
-  return validEnglish(translated) ? translated.trim() : '';
+  if (Object.hasOwn(translations, key) && !translationError(key, translations[key])) return translations[key].trim();
+  return translationError(key, GLOSSARY[key]) ? '' : GLOSSARY[key];
 }
 function bilingualText(source, translations) {
   const english = englishText(source, translations);
@@ -47,10 +67,17 @@ function bilingualText(source, translations) {
 }
 function visibleText(model) {
   const values = ['product_description', 'product_type', 'packaging_method', 'main_materials'].map(k => model.header[k]);
-  for (const [block, rows] of Object.entries(model.blocks)) for (const row of rows) {
-    if (['decoration', 'transport'].includes(block) || (block === 'labor' && laborTemplateRow(row.description) !== 118)) continue;
-    if (/^(生产夹具|生產夾具)/.test(row.description || '')) continue;
-    values.push(row.description, row.material, row.method, row.fabric_type, row.color);
+  for (const block of JAZ_BLOCKS) {
+    if (block === 'decoration' || block === 'transport') continue;
+    for (const [index, row] of model.blocks[block].entries()) {
+      if (block === 'labor' && (laborTemplateRow(row.description) !== 118 || isProductionFixture(row.description))) continue;
+      values.push(row.description);
+      if (block === 'plastic') values.push(row.material, row.method);
+      else if (block === 'fabric') values.push(row.fabric_type, row.color);
+      else if (block === 'purchased' || block === 'packaging' || (block === 'electronic' && index < 2)) {
+        values.push(row.material || row.method);
+      }
+    }
   }
   return [...new Set(values.filter(v => typeof v === 'string' && han.test(v)).map(keyOf))];
 }
@@ -75,15 +102,7 @@ async function requestTranslations(texts, { request = global.fetch, timeoutMs = 
     const content = data?.choices?.[0]?.message?.content?.trim();
     output = JSON.parse(content?.replace(/^```(?:json)?\s*|\s*```$/g, ''));
   } catch (_) { throw failure('翻译服务返回的英文格式无效，请重试。'); }
-  if (!Array.isArray(output) || output.length !== texts.length || output.some(v => !validEnglish(v))) throw failure('部分名称未完成英文翻译，请重试。');
-  for (let i = 0; i < texts.length; i++) {
-    const parts = texts[i].split(/[\/／]/).filter(v => v.trim());
-    if (parts.length > 1 && output[i].split('/').filter(v => v.trim()).length !== parts.length) throw failure('多部件名称的英文分项不完整，请重试。');
-    const numbers = texts[i].match(/\d+(?:\.\d+)?/g) || [];
-    const translatedNumbers = output[i].match(/\d+(?:\.\d+)?/g) || [];
-    if (JSON.stringify(numbers) !== JSON.stringify(translatedNumbers)) throw failure('英文未保留名称中的规格数字，请重试。');
-  }
-  return output.map(v => v.trim());
+  return validateBatch(texts, output);
 }
 
 async function translateJazModel(input, options = {}) {
@@ -99,15 +118,13 @@ async function translateJazModel(input, options = {}) {
     else pending.push(source);
   }
   if (sources.length > 400) throw failure('待翻译名称过多，请拆分报价后导出。', 400);
-  const translateBatch = options.translateBatch || (texts => requestTranslations(texts, options));
   for (let index = 0; index < pending.length; index += 20) {
     const batch = pending.slice(index, index + 20);
-    const english = await translateBatch(batch);
-    if (!Array.isArray(english) || english.length !== batch.length || english.some(v => !validEnglish(v))) throw failure('部分名称未完成英文翻译，请重试。');
-    batch.forEach((source, i) => { translations[source] = english[i].trim(); });
+    const english = options.translateBatch ? validateBatch(batch, await options.translateBatch(batch)) : await requestTranslations(batch, options);
+    batch.forEach((source, i) => { translations[source] = english[i]; });
   }
   model.translations = translations;
-  return { model, translated: sources.filter(source => !Object.hasOwn(previous, source) || !validEnglish(previous[source])).length,
+  return { model, translated: sources.filter(source => !Object.hasOwn(previous, source) || translationError(source, previous[source])).length,
     total: sources.length };
 }
 

@@ -84,3 +84,33 @@ test('missing key, service failure and incomplete translation fail clearly witho
   await assert.rejects(requestTranslations(['未知名称'],{request:async()=>{throw Error('secret must not leak');}}),e=>e.status===502&&!e.message.includes('secret'));
   await assert.rejects(translateJazModel(m,{translateBatch:async()=>['partial']}),e=>e.code==='JAZ_TRANSLATION');
 });
+
+test('tool plan uses the exact mapped rows and translates fixture-like part names outside labor',async()=>{
+  const model=example();
+  const first=model.blocks.plastic[0];
+  first.mold_no=0; first.description='生产夹具上盖';
+  model.blocks.plastic.push({...first,mold_no:'M2',description:'前壳'});
+  const translated=await translateJazModel(model,{translateBatch:async texts=>texts.map(s=>s==='生产夹具上盖'?'Fixture cover':translations[s])});
+  const tools=(await buildJazWorkbook(translated.model)).getWorksheet('tool plan');
+  assert.deepEqual(['C5','D5','C6','D6'].map(a=>tools.getCell(a).value),['Fixture cover','生产夹具上盖','Front shell','前壳']);
+});
+test('verify per-part specifications on cached translations and avoid sending non-exported text',async()=>{
+  const model=example();
+  model.blocks.plastic[0].description='螺丝3MM/螺母6MM';
+  model.blocks.purchased[0].material='ABS';
+  model.blocks.purchased[0].method='内部工艺';
+  model.translations={'螺丝3MM/螺母6MM':'Screw 3MM 6MM/Nut'};
+  const sent=[];
+  const t=await translateJazModel(model,{translateBatch:async texts=>{
+    sent.push(...texts);return texts.map(s=>translations[s]||'Screw 3MM/Nut 6MM');
+  }});
+  assert.equal(t.model.translations['螺丝3MM/螺母6MM'],'Screw 3MM/Nut 6MM');
+  assert.equal(sent.includes('内部工艺'),false);
+});
+
+test('reject translations that move specifications between components even if the number sequence matches',async()=>{
+  const model=example();
+  model.blocks.plastic[0].description='上件3MM/下件6MM';
+  const translateBatch=async texts=>texts.map(s=>translations[s]||'Top 3MM 6MM/Bottom');
+  await assert.rejects(translateJazModel(model,{translateBatch}),e=>e.code==='JAZ_TRANSLATION' && /规格/.test(e.message));
+});

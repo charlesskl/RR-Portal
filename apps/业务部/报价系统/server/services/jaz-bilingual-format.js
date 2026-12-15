@@ -30,7 +30,7 @@ function writeText(sheet, address, value) {
   row.height = Math.max(row.height || 15, Math.ceil(lines * fontSize * 1.3 + 5 - otherHeight));
 }
 
-function applyJazBilingual(workbook, model, calculated) {
+function applyJazBilingual(workbook, model, calculated, toolPlan) {
   const cache = model.translations || {};
   const both = value => bilingualText(value, cache);
   const pce = workbook.getWorksheet('PCE'), vqf = workbook.getWorksheet('VQF(CN)'), tools = workbook.getWorksheet('tool plan');
@@ -58,7 +58,7 @@ function applyJazBilingual(workbook, model, calculated) {
     writeText(vqf, vqCell, both(value));
   }
   writeText(tools, 'E2', both(model.header.product_description));
-  calculated.blocks.plastic.rows.filter(row => row.mold_no).forEach((item, index) => {
+  toolPlan.forEach((item, index) => {
     const chinese = item.description_cn || (/\p{Script=Han}/u.test(item.description || '') ? item.description : null);
     const english = englishText(item.description, cache) || item.description;
     writeText(tools, `C${index + 5}`, english);

@@ -4,7 +4,7 @@ const { recalculate } = require('../services/calculator');
 const crypto = require('crypto');
 const { loadJazModel, parseJazJson } = require('../services/jaz-storage');
 const { calculateJazModel } = require('../services/jaz-model');
-const { translateJazModel } = require('../services/jaz-translation');
+const { translateJazModel, visibleText } = require('../services/jaz-translation');
 
 // Complete JAZ cost document endpoints.
 router.get('/:id/jaz', (req, res) => {
@@ -544,9 +544,18 @@ router.post('/:id/translate-all', async (req, res) => {
         const latest = getVersion(db, vid);
         if (!latest) throw Object.assign(new Error('Version not found'), { status: 404 });
         if (latest.status === 'final') throw Object.assign(new Error('JAZ 报价已定稿，翻译未写入；可直接导出双语表'), { status: 409 });
+        if (latest.format_type !== 'jaz') throw Object.assign(new Error('报价类型已更改，请重新打开'), { status: 409 });
         const current = loadJazModel(db, vid);
-        current.translations = { ...(current.translations || {}), ...translated.model.translations };
-        db.prepare('UPDATE QuoteParams SET jaz_json = ? WHERE version_id = ?').run(JSON.stringify(current), vid);
+        const translations = translated.model.translations;
+        const keys = visibleText(current);
+        if (keys.length !== translated.total || keys.some(k => !Object.hasOwn(translations, k))) {
+          throw Object.assign(new Error('报价名称已更改，翻译未写入，请重新翻译'), { status: 409 });
+        }
+        // loadJazModel normalizes historical prices/cycles for display. Never persist
+        // that derived document as a side effect of the translation action.
+        const cache = { ...(current.translations || {}), ...translations };
+        db.prepare("UPDATE QuoteParams SET jaz_json = json_set(jaz_json, '$.translations', json(?)) WHERE version_id = ?")
+          .run(JSON.stringify(cache), vid);
       })();
       return res.json({ translated: translated.translated, total: translated.total });
     }

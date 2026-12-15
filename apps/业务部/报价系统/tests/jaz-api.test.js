@@ -394,8 +394,8 @@ test('translation retains concurrent edits and cannot write a quote finalized du
   const nativeFetch=global.fetch, oldKey=process.env.BAILIAN_API_KEY;
   process.env.BAILIAN_API_KEY='synthetic-test-key';
   t.after(()=>{global.fetch=nativeFetch;if(oldKey===undefined)delete process.env.BAILIAN_API_KEY;else process.env.BAILIAN_API_KEY=oldKey;});
-  for(const finalize of [false,true]){
-    const m=example(finalize?'TRANSLATE-FINAL-RACE':'TRANSLATE-EDIT-RACE');m.blocks.plastic[0].description='自定义测试部件';
+  for(const change of ['price','final','rename']){
+    const m=example('TRANSLATE-RACE-'+change);m.blocks.plastic[0].description='自定义测试部件';
     const v=importJazModel(db,{model:m,sheetName:'Main'});const url=`/api/versions/${v.versionId}`;
     let entered,release;const started=new Promise(resolve=>entered=resolve), response=new Promise(resolve=>release=resolve);
     global.fetch=(url,options)=>{
@@ -403,16 +403,18 @@ test('translation retains concurrent edits and cannot write a quote finalized du
       entered();return response;
     };
     const pending=json(url+'/translate-all','POST',{});await started;
-    if(finalize)assert.equal((await json(url,'PUT',{status:'final'})).status,200);
+    if(change==='final')assert.equal((await json(url,'PUT',{status:'final'})).status,200);
     else{
-      const current=(await json(url)).body.jaz;current.blocks.purchased[0].unit_price_hkd=7;
+      const current=(await json(url)).body.jaz;
+      if(change==='rename') current.blocks.plastic[0].description='新零件';
+      else current.blocks.purchased[0].unit_price_hkd=7;
       assert.equal((await json(url+'/jaz','PUT',{jaz_json:current})).status,200);
     }
     const before=db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(v.versionId).jaz_json;
     release({ok:true,json:async()=>({choices:[{message:{content:'["Custom test part"]'}}]})});
-    const result=await pending;assert.equal(result.status,finalize?409:200);
+    const result=await pending;assert.equal(result.status,change==='price'?200:409);
     const saved=db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(v.versionId).jaz_json;
-    if(finalize)assert.equal(saved,before);
+    if(change!=='price')assert.equal(saved,before);
     else{
       const parsed=JSON.parse(saved);assert.equal(parsed.blocks.purchased[0].unit_price_hkd,7);
       assert.equal(parsed.translations['自定义测试部件'],'Custom test part');delete parsed.translations;
@@ -420,4 +422,22 @@ test('translation retains concurrent edits and cannot write a quote finalized du
     }
     global.fetch=nativeFetch;
   }
+});
+
+test('saving translations must not migrate a legacy draft or rewrite its stored price and cycle',async()=>{
+  const model=example('JAZ-LEGACY');
+  model.blocks.plastic[0].description='前壳';
+  const {versionId}=importJazModel(db,{model,sheetName:'Main'});
+  const load=()=>JSON.parse(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(versionId).jaz_json);
+  const legacy=load();
+  delete legacy.pricing.cycle_time_basis;
+  delete legacy.pricing.material_conversion;
+  legacy.blocks.plastic[0].cycle_time_sec=77;
+  db.prepare('UPDATE QuoteParams SET jaz_json=? WHERE version_id=?').run(JSON.stringify(legacy),versionId);
+  const result=await json('/api/versions/'+versionId+'/translate-all','POST',{});
+  assert.equal(result.status,200);
+  const next=load();
+  assert.equal(next.translations['前壳'],'Front shell');
+  delete next.translations;
+  assert.deepEqual(next,legacy);
 });

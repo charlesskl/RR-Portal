@@ -445,7 +445,9 @@ const app = (() => {
         if (!r.ok) throw new Error(d.error);
         showToast(`已翻译 ${d.translated} 条名称`, 'success');
         if (currentVersionId === versionId) {
-          versionData = await api.getVersion(versionId);
+          const refreshed = await api.getVersion(versionId);
+          if (currentVersionId !== versionId) return;
+          versionData = refreshed;
           renderCurrentTab();
         }
       } catch (e) { showToast('翻译失败: ' + e.message, 'error'); }

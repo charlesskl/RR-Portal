@@ -394,8 +394,12 @@
             <span>出货日期: <strong>${escapeHtml(po.shippingDate || '-')}</strong></span>
           `;
         } else if (po.client === 'JAZ') {
+          const poFields = templateType === 'jaz_costume'
+            ? `<span>客PO: <strong>${escapeHtml(po.customerPO || po.fobNumber || po.poNumber || '-')}</strong></span>
+               <span>现PO: <strong>${escapeHtml(po.internalRef || '-')}</strong></span>`
+            : `<span>PO号: <strong>${escapeHtml(po.poNumber || '-')}</strong></span>`;
           metaHtml = `
-            <span>PO号: <strong>${escapeHtml(po.poNumber || '-')}</strong></span>
+            ${poFields}
             <span>版本: <strong>${escapeHtml(po.poVersion || '-')}</strong></span>
             <span>客户: <strong>${escapeHtml(po.customerName || '-')}</strong></span>
             <span>走货期: <strong>${escapeHtml(po.shipDate || '-')}</strong></span>

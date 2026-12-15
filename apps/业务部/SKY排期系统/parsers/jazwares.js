@@ -32,7 +32,7 @@ function detect(text) {
   if (!/jazwares/i.test(text)) return false;
   if (!/royal\s+regent/i.test(text)) return false;
   // PO# 字段位置固定
-  return /PO\s*#\s*:.*Date\s*:/i.test(text);
+  return /PO\s*#\s*:.*Date\s*:|Date\s*:.*PO\s*#\s*:/i.test(text);
 }
 
 function parse(text, filename) {
@@ -50,13 +50,21 @@ function parse(text, filename) {
     filename,
   };
 
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
 
   // -- 1. PO # + Date --
   // pdf-parse 输出: "PO # :Date :" 下一行 "{PO#}{Date}"
   // e.g., "JAZ28317512/17/2025", "POGE000067022/12/2026", "INT2934913/10/2026"
   // 日期校验月 1-12、日 1-31，避免把 "POGE0000670+22/12/2026" 错拆成 "POGE0000670+22"
   for (let i = 0; i < lines.length - 1; i++) {
+    if (/Date\s*:.*PO\s*#\s*:/i.test(lines[i])) {
+      const fields = lines[i + 1].trim().match(/^(\d{1,2}\/\d{1,2}\/\d{4})\s*(\S+)$/);
+      if (fields) {
+        result.poDate = parseDate(fields[1]);
+        result.poNumber = fields[2];
+      }
+      break;
+    }
     if (/PO\s*#\s*:.*Date\s*:/i.test(lines[i])) {
       const next = (lines[i + 1] || '').trim();
       const m = next.match(/^(.+?)((?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/\d{4})$/);
@@ -115,21 +123,23 @@ function parse(text, filename) {
     }
   }
 
-  // -- 3.5 INTERNAL REF (客户 PO 号) --
-  // "ASST" 后一行格式: "{INTERNAL_REF}{PORT}"，PORT 常见为 Yantian/Shanghai 等
-  // 例如: "WCT-26030536802Yantian" / "0092533278Yantian"
-  for (let i = 0; i < lines.length - 1; i++) {
-    if (/^\s*ASST\s*$/i.test(lines[i])) {
-      let next = (lines[i + 1] || '').trim();
-      next = next.replace(/(Yantian|YANTIAN|Shanghai|SHANGHAI|Ningbo|NINGBO|Shenzhen|SHENZHEN|HK|HongKong)\s*$/i, '').trim();
-      if (next) result.internalRef = next;
-      break;
-    }
+  // 客PO 取页首 PO #，现PO 取 INTERNAL REF，包括前导零。
+  result.customerPO = result.poNumber;
+  // pdf-parse 会先输出列标题，再在 ASST 后输出 INTERNAL REF 和港口。
+  // 也兼容将标题与值放在一行的 PDF，不能拿下方商品/转单编号代替。
+  const port = /(?:Yantian|Shanghai|Ningbo|Shenzhen|HK|Hong\s*Kong)\s*$/i;
+  const refIndex = lines.findIndex(l => /INTERNAL\s*REF(?=FOB|\b)/i.test(l));
+  const refLines = refIndex < 0 ? [] : lines.slice(refIndex,refIndex + 15).map(l => l.trim()).filter(Boolean);
+  const asst = refLines.findIndex(l => /^ASST$/i.test(l));
+  const direct = refLines[0]?.match(/INTERNAL\s*REF\s*[:：]\s*([^\s]+)/i);
+  const candidate = direct?.[1] || (asst >= 0 ? refLines[asst + 1] : refLines[1]);
+  const ref = candidate?.replace(port, '').trim();
+  if (ref && /^(?=.*\d)[A-Z0-9._/-]+$/i.test(ref) && !parseDate(ref) &&
+      (direct || asst >= 0 || port.test(candidate) || /^INTERNAL\s*REF\s*:?$/i.test(refLines[0]))) {
+    result.internalRef = ref;
   }
 
-  // 对 Re:FOB 类型的 PDF（"PO #" 字段是 FOB 开头），真正的客户 PO 号是 INTERNAL REF。
-  // 例：PDF 头部 PO # 显示 "FOB291654"（RR 内部 FOB 号，不入排期），
-  //     INTERNAL REF 显示 "0092533278"（这才是客户实际 PO 号）。
+  // 保留旧版 Re:FOB 的 poNumber 行为；JWC 客PO 始终使用上面的页首原值。
   const isReFOB = /\(Re:FOB\)/i.test(text) || /^FOB\d+/i.test(result.poNumber);
   if (isReFOB && result.internalRef) {
     result.fobNumber = result.poNumber;       // 保留原 FOB 号备查
@@ -154,12 +164,45 @@ function parse(text, filename) {
 
   // -- 5. Items --
   // 数字行: " {qty} {price} {amount}"，price 通常 4 位小数，amount 通常 2 位小数
-  const qtyPricePattern = /^\s+([\d,]+)\s+([\d.]+)\s+([\d,]+\.\d{2})\s*$/;
+  const qtyPricePattern = /^\s*([\d,]+)\s+([\d.]+)\s+([\d,]+\.\d{2})\s*$/;
+  // 新版把 ATTB、数量、价格、金额、装箱数、货号和行级出货期放在同一行。
+  const detail = /(?:^|\s)([\d,]+)\s+(\d+(?:\.\d+)?)\s+([\d,]+\.\d{2})\s+(?:((?:JAZ|PO[A-Z]*|INT|FOB)\d{3,})\s+)?(?:(\d{1,4})\s+)?([A-Z][A-Z0-9/-]*\d[A-Z0-9/-]*)\s+(\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2}))\s*$/i;
+  const amounts = /(?:^|\s)[\d,]+\s+\d+\.\d+\s+[\d,]+\.\d{2}(?:\s|$)/;
+  let previousDetail = -1;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    const combined = line.match(detail);
+    if (combined) {
+      const [, qty, price, total, original, pack, sku, date] = combined;
+      const quantity = Number(qty.replace(/,/g, ''));
+      const unitPrice = Number(price);
+      const amount = Number(total.replace(/,/g, ''));
+      const dueDate = parseDate(date);
+      if (!dueDate || !Number.isSafeInteger(quantity) || !Number.isFinite(amount) ||
+          Math.abs(quantity * unitPrice - amount) > 0.00501) {
+        result.error = '请核对 JAZ 明细的出货期、数量与金额';
+        break;
+      }
+      const description = [];
+      for (let j = i - 1; j > previousDetail && description.length < 3; j--) {
+        const part = lines[j].trim();
+        if (/^(?:Date|Ship\s*Date|PO|ASST|GLOBAL|ATTB|TERMS|ITEM)\b/i.test(part) || amounts.test(part)) break;
+        if (part) description.unshift(part);
+      }
+      previousDetail = i;
+      if (quantity) result.items.push({
+        partNo: sku, description: description.join(' '), quantity, unitPrice, amount,
+        cartonPack: Number(pack || 0), dueDate, country: result.country,
+        ...(original ? {divertedFrom:{sourcePO:original,qty:quantity}} : {}),
+      });
+      continue;
+    }
     const m = line.match(qtyPricePattern);
-    if (!m) continue;
+    if (!m) {
+      if (amounts.test(line)) result.error = '存在未识别的 JAZ 商品行，请核对货号及出货期';
+      continue;
+    }
 
     const quantity = parseInt(m[1].replace(/,/g, ''), 10);
     const unitPrice = parseFloat(m[2]);
@@ -200,7 +243,7 @@ function parse(text, filename) {
     // ITEM# (货号): 单独一行字母开头的 SKU
     if (idx < lines.length) {
       const t = lines[idx].trim();
-      const skuM = t.match(/^([A-Z][A-Z0-9]*\d[A-Z0-9\-]*)$/);
+      const skuM = t.match(/^([A-Z][A-Z0-9]*\d[A-Z0-9/-]*)$/);
       if (skuM) partNo = skuM[1];
     }
 
@@ -238,16 +281,30 @@ function parse(text, filename) {
         item.divertedFrom = { sourcePO: originalPO, qty: quantity };
       }
       result.items.push(item);
-    }
+    } else result.error = '存在未识别的 JAZ 商品行，请核对货号';
   }
 
+  if (previousDetail >= 0) {
+    const dates = new Set(result.items.map(item => item.dueDate));
+    result.shipDate = dates.size === 1 ? result.items[0]?.dueDate : '';
+    const total = text.match(/(?:USD\s+Total|Total\s+USD)\s*\$?([\d,]+\.\d{2})\b/i);
+    const cents = result.items.reduce((sum, item) => sum + Math.round(item.amount * 100), 0);
+    if (total && cents !== Math.round(Number(total[1].replace(/,/g, '')) * 100)) {
+      result.error ||= 'JAZ 明细金额与订单合计不一致，请核对是否漏行';
+    }
+  }
+  if (!result.items.length) result.error ||= '没有识别到 JAZ 商品明细，请核对 PDF';
+  if (result.error) result.items = [];
   return result;
 }
 
 function parseDate(s) {
-  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (!m) return s;
-  return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);
+  if (!m) return '';
+  const year = m[3].length === 2 ? '20' + m[3] : m[3];
+  const iso = [year, m[1].padStart(2, '0'), m[2].padStart(2, '0')].join('-');
+  const date = new Date(iso);
+  return Number.isFinite(date.valueOf()) && date.toISOString().startsWith(iso) ? iso : '';
 }
 
 function mapCountry(s) {

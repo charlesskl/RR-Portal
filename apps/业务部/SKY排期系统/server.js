@@ -112,7 +112,10 @@ app.post('/api/po/upload', uploadPDF.array('files', 50), async (req, res) => {
           const raw = XLSX.readFile(path.join(uploadsDir, templateFiles[0]));
           const { type } = detectWorkbookType(raw);
           const existingPOs = getExistingPOs(raw, type);
-          results.forEach(r => { if (existingPOs.has(r.poNumber)) r.isRevised = true; });
+          results.forEach(r => {
+            const currentPO = type === 'jaz_costume' ? r.internalRef || r.poNumber : r.poNumber;
+            if (existingPOs.has(currentPO)) r.isRevised = true;
+          });
         }
       } catch (e) { /* ignore */ }
     }
@@ -201,7 +204,7 @@ app.post('/api/po/write/:sessionId', async (req, res) => {
     if (type === 'skycastle') {
       await require('./paste-workbook').writePasteWorkbook(templatePath, exportFile, wb, orders);
     } else {
-      await require('./full-workbook').writeFullWorkbook(templatePath, exportFile, wb, type, session.results, req.body.dateConfirmation);
+      await require('./full-workbook').writeFullWorkbook(templatePath, exportFile, wb, type, orders || session.results, req.body.dateConfirmation);
     }
 
     res.download(exportFile, `${type === 'skycastle' ? '排期粘贴副本' : '排期_已入录'}_${new Date().toLocaleDateString('zh-CN')}.xlsx`, () => {

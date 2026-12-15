@@ -264,6 +264,13 @@ async function writeFullWorkbook(original, output, generated, type, orders, conf
   const changes = [];
   const src = new Map(elements(book,'sheet').map(s=>[s.getAttribute('name'),s]));
   const ids = new Map(Array.from(rels.documentElement.childNodes).filter(n=>n.nodeType===1).map(r=>[r.getAttribute('Id'),r.getAttribute('Target')]));
+  if (type === 'jaz_costume') {
+    await require('./jwc-workbook').writeJwc(zip, book, await sheetFiles(zip), generated.worksheets, orders, dates, writeCell);
+    for (const sheet of generated.worksheets) {
+      if (sheet.name === '扣数提示') await addSupplementSheet(zip,book,rels,sheet,src,dates);
+    }
+    return saveWorkbook(zip, book, dates, output);
+  }
   const expected = new Set();
   const client = {skycastle:'Sky Castle',tomy:'TOMY',jaz_plastic:'JAZ',jaz_costume:'JAZ'}[type];
   for (const po of orders) {
@@ -377,6 +384,10 @@ async function writeFullWorkbook(original, output, generated, type, orders, conf
     const token = require('node:crypto').createHash('sha256').update(JSON.stringify(changes)).digest('hex');
     if (confirmation !== token) throw Object.assign(new Error('请确认修改单的日期变化'),{changes,token});
   }
+  return saveWorkbook(zip, book, dates, output);
+}
+
+async function saveWorkbook(zip, book, dates, output) {
   const calc = elements(book,'calcPr')[0];
   if (calc) calc.setAttribute('fullCalcOnLoad','1');
   dates.save();

@@ -5,10 +5,23 @@ const fs = require('fs');
 const os = require('os');
 const { getDb } = require('../services/db');
 const { parseWorkbook } = require('../services/excel-parser');
+const { parseJazWorkbook, inspectJazWorkbook } = require('../services/jaz-parser');
+const { withJazTemplateFormulas, calculateJazModel } = require('../services/jaz-model');
+const crypto = require('crypto');
+const { isJazClient, importJazModel } = require('../services/jaz-storage');
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB — guard against OOM via large uploads
+});
+
+// Read-only location preview: never opens the business database.
+router.post('/jaz-preview', upload.single('file'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: '请选择报价明细文件' });
+  try {
+    const preview = await inspectJazWorkbook(req.file.buffer, req.body);
+    res.json({ ...preview, sourceHash: crypto.createHash('sha256').update(req.file.buffer).digest('hex') });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 // POST /api/import — upload and parse 本厂报价明细 Excel
@@ -22,6 +35,18 @@ router.post('/', upload.single('file'), async (req, res) => {
   fs.writeFileSync(tmpPath, req.file.buffer);
 
   try {
+    if (req.body.force_format === 'jaz' || (!req.body.force_format && isJazClient(req.body.client))) {
+      if (req.body.sourceHash && req.body.sourceHash !== crypto.createHash('sha256').update(req.file.buffer).digest('hex')) {
+        return res.status(409).json({ error: '文件与已确认的预览不同，请重新识别确认' });
+      }
+      const parsed = await parseJazWorkbook(req.file.buffer, req.body);
+      parsed.model = withJazTemplateFormulas(parsed.model);
+      const templateQuote = calculateJazModel(parsed.model);
+      parsed.warnings = (parsed.warnings || []).filter(message => !/^原表报客价 USD/.test(message));
+      parsed.warnings.push(`报客表已按JAZ样板公式计算：USD ${templateQuote.totals.final_usd.toFixed(6)}，材料使用料损耗重量。`);
+      parsed.model.source.file = req.file.originalname;
+      return res.json(importJazModel(getDb(), parsed, req.body));
+    }
     const data = await parseWorkbook(tmpPath, req.body.force_format);
 
     const db = getDb();
@@ -35,6 +60,9 @@ router.post('/', upload.single('file'), async (req, res) => {
     const clientName = req.body.client || (formatType === 'spin' ? 'Spin Master' : 'TOMY');
 
     let product = db.prepare('SELECT * FROM Product WHERE item_no = ?').get(productNo);
+    if (product && (isJazClient(product.client) || db.prepare("SELECT id FROM QuoteVersion WHERE product_id = ? AND format_type = 'jaz' LIMIT 1").get(product.id))) {
+      return res.status(409).json({ error: '此货号属于 JAZ，请在 JAZ 客户下导入，避免覆盖原报价' });
+    }
     if (!product) {
       const r = db.prepare(
         'INSERT INTO Product (item_no, item_desc, vendor, client, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
@@ -419,7 +447,7 @@ router.post('/', upload.single('file'), async (req, res) => {
     });
   } catch (err) {
     console.error('Import error:', err);
-    res.status(500).json({ error: err.message, stack: err.stack });
+    res.status(err.status || 500).json({ error: err.message });
   } finally {
     fs.unlink(tmpPath, () => {});
   }

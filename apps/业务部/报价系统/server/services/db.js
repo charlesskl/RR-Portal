@@ -1,11 +1,13 @@
 const Database = require('better-sqlite3');
 const path = require('path');
+const fs = require('fs');
 
-const DB_PATH = path.join(__dirname, '../data/quotation.db');
+const DB_PATH = path.join(process.env.DATA_PATH || path.join(__dirname, '../data'), 'quotation.db');
 
 let db = null;
 
 function initDb() {
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   db = new Database(DB_PATH);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
@@ -470,6 +472,7 @@ function initDb() {
   const qpCols = db.prepare('PRAGMA table_info(QuoteParams)').all().map(c => c.name);
   if (!qpCols.includes('markup_labor')) db.exec("ALTER TABLE QuoteParams ADD COLUMN markup_labor REAL DEFAULT 0.15");
   if (!qpCols.includes('testing_fee_usd')) db.exec("ALTER TABLE QuoteParams ADD COLUMN testing_fee_usd REAL");
+  if (!qpCols.includes('jaz_json')) db.exec("ALTER TABLE QuoteParams ADD COLUMN jaz_json TEXT");
 
   // Migrate: add client quote columns to RefMaterialPrice
   const refMatCols = db.prepare('PRAGMA table_info(RefMaterialPrice)').all().map(c => c.name);

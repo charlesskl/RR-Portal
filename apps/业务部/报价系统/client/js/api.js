@@ -57,6 +57,8 @@ const api = (() => {
 
     // Import
     importFile: (formData) => request('POST', '/api/import', formData),
+    previewJazFile: (formData) => request('POST', '/api/import/jaz-preview', formData),
+    saveJaz: (id, model) => request('PUT', `/api/versions/${id}/jaz`, { jaz_json: model }),
 
     // Export
     exportExcel: async (versionId) => {

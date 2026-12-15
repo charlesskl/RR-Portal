@@ -2,6 +2,18 @@ const router = require('express').Router();
 const { getDb } = require('../services/db');
 const { recalculate } = require('../services/calculator');
 const crypto = require('crypto');
+const { loadJazModel, parseJazJson } = require('../services/jaz-storage');
+const { calculateJazModel } = require('../services/jaz-model');
+
+// Complete JAZ cost document endpoints.
+router.get('/:id/jaz', (req, res) => {
+  try {
+    const version = getDb().prepare('SELECT format_type FROM QuoteVersion WHERE id = ?').get(req.params.id);
+    if (!version) return res.status(404).json({ error: 'Version not found' });
+    if (version.format_type !== 'jaz') return res.status(400).json({ error: '此版本不是 JAZ 报客表' });
+    res.json(loadJazModel(getDb(), req.params.id));
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
 
 // Section name → table mapping (list sections)
 const LIST_SECTIONS = {
@@ -73,6 +85,15 @@ router.get('/:id', (req, res) => {
     const product = db.prepare('SELECT * FROM Product WHERE id = ?').get(version.product_id);
 
     const result = { ...version, product: product || null, params: params || null };
+    if (version.format_type === 'jaz') {
+      result.jaz = loadJazModel(db, req.params.id);
+      try { result.jazSummary = calculateJazModel(result.jaz); }
+      catch (err) {
+        if (err.status !== 400) throw err;
+        result.jazSummary = null;
+        result.jazCalculationError = err.message;
+      }
+    }
     for (const [key, table] of Object.entries(ALL_SECTION_TABLES)) {
       const rows = db.prepare(`SELECT * FROM ${table} WHERE version_id = ?`).all(req.params.id);
       // Singleton sections return single object or null
@@ -88,7 +109,7 @@ router.get('/:id', (req, res) => {
     }
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -149,7 +170,7 @@ router.post('/:id/duplicate', (req, res) => {
           item_rev, prepared_by, quote_rev, fty_delivery_date, body_no, bd_prepared_by, bd_date, body_cost_revision,
           format_type)
         VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(version.product_id, newName, version.source_sheet, version.date_code, version.quote_date,
+      `).run(version.product_id, newName, version.format_type === 'jaz' ? null : version.source_sheet, version.date_code, version.quote_date,
         version.item_rev, version.prepared_by, version.quote_rev, version.fty_delivery_date,
         version.body_no, version.bd_prepared_by, version.bd_date, version.body_cost_revision,
         version.format_type);
@@ -210,7 +231,7 @@ router.get('/:id/params', (req, res) => {
 });
 
 // PUT /:id/params
-router.put('/:id/params', (req, res) => {
+router.put(['/:id/params', '/:id/jaz'], (req, res) => {
   try {
     const db = getDb();
     const version = getVersion(db, req.params.id);
@@ -218,7 +239,23 @@ router.put('/:id/params', (req, res) => {
 
     const existing = db.prepare('SELECT * FROM QuoteParams WHERE version_id = ?').get(req.params.id);
     const cols = getEditableColumns(db, 'QuoteParams');
-    const body = req.body;
+    const body = { ...req.body };
+    if (req.path.endsWith('/jaz') && (version.format_type !== 'jaz' || body.jaz_json === undefined)) {
+      return res.status(400).json({ error: '请提交 JAZ 报客表资料' });
+    }
+    if (body.jaz_json !== undefined) {
+      if (version.format_type !== 'jaz') return res.status(400).json({ error: 'JAZ 资料只能保存到 JAZ 版本' });
+      const model = parseJazJson(body.jaz_json);
+      const product = db.prepare('SELECT item_no FROM Product WHERE id = ?').get(version.product_id);
+      if (model.header.item_no !== product.item_no) return res.status(400).json({ error: 'JAZ 版本货号必须与所属产品一致' });
+      // Tabs opened before operation counts were introduced must not erase
+      // counts that have since been verified/imported on this version.
+      if (!Object.hasOwn(model, 'decoration_operations') && existing?.jaz_json) {
+        const previous = parseJazJson(existing.jaz_json);
+        if (previous.decoration_operations) model.decoration_operations = previous.decoration_operations;
+      }
+      body.jaz_json = JSON.stringify(model);
+    }
 
     if (existing) {
       const sets = [];
@@ -241,7 +278,7 @@ router.put('/:id/params', (req, res) => {
     const updated = db.prepare('SELECT * FROM QuoteParams WHERE version_id = ?').get(req.params.id);
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
@@ -483,7 +520,7 @@ router.get('/:id/calculate', (req, res) => {
     const result = recalculate(req.params.id);
     res.json(result);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 

@@ -75,6 +75,10 @@
       <button class="tab-sub" data-tab="bd-decoration">D. Decoration</button>
       <button class="tab-sub" data-tab="bd-others">E. Others</button>
     </div>
+    <!-- JAZ quotation workspace -->
+    <div class="tab-nav-sub" id="tabsJaz" style="display:none">
+      <button class="tab-sub active" data-tab="jaz-quote">JAZ 报客表</button>
+    </div>
     <!-- SPIN sub-tabs row 1: character switcher + Cost Summary -->
     <div class="tab-nav-sub" id="tabsSpinRow1" style="display:none;align-items:center;gap:0">
       <div id="spinCharSwitcher" style="display:none;flex:1;align-items:center;gap:6px;flex-wrap:wrap"></div>
@@ -145,11 +149,16 @@
             <div class="import-client-icon">🧸</div>
             <div class="import-client-label">TOMY</div>
           </div>
+          <div class="import-client-card" data-client="JAZ">
+            <div class="import-client-icon">📋</div>
+            <div class="import-client-label">JAZ</div>
+          </div>
         </div>
         <!-- Hidden select kept for JS compatibility -->
         <select id="importClientSelect" style="display:none">
           <option value="Spin Master">Spin Master</option>
           <option value="TOMY">TOMY</option>
+          <option value="JAZ">JAZ</option>
         </select>
       </div>
 
@@ -164,6 +173,7 @@
           <select id="importFormatSelect" style="width:100%;padding:6px 10px;background:#1e2a3a;border:1px solid #2d4a6a;border-radius:6px;color:#c8d6e5;font-size:13px">
             <option value="plush">毛绒</option>
             <option value="injection">注塑</option>
+            <option value="jaz" hidden>JAZ 报价明细</option>
           </select>
         </div>
         <div class="import-drop-zone" id="importDropZone">
@@ -202,6 +212,7 @@
         <select id="npClient" class="form-input">
           <option value="Spin Master">Spin Master</option>
           <option value="TOMY">TOMY</option>
+          <option value="JAZ">JAZ</option>
           <option value="">其他</option>
         </select>
       </div>
@@ -259,6 +270,7 @@
 <script src="js/tabs/spin-transport.js"></script>
 <script src="js/tabs/spin-markup.js"></script>
 <script src="js/tabs/spin-summary.js"></script>
+<script src="js/tabs/jaz-quote.js"></script>
 <script src="js/header-info.js"></script>
 <script src="js/params.js"></script>
 <script src="js/app.js"></script>

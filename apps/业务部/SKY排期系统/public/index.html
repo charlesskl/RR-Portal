@@ -215,6 +215,7 @@
   <!-- Toast -->
   <div class="toast" id="toast"></div>
 
+  <script src="./jwc-rules.js"></script>
   <script>
     let currentSession = null;
     let currentResults = [];
@@ -252,7 +253,7 @@
 
         templateId = data.templateId;
         templateType = data.type;
-        document.getElementById('btnWrite').textContent = templateType === 'skycastle' ? '下载粘贴副本' : '写入排期Excel';
+        document.getElementById('btnWrite').textContent = ['skycastle', 'jaz_costume'].includes(templateType) ? '下载粘贴副本' : '写入排期Excel';
         const typeNames = { skycastle: 'Sky Castle排期', tomy: 'TOMY排期', jaz_plastic: 'JAZ塑胶排期', jaz_costume: 'JAZ戏服排期', unknown: '未知格式' };
 
         document.getElementById('templateName').textContent = file.name;
@@ -264,6 +265,7 @@
         document.getElementById('step2').style.opacity = '1';
         document.getElementById('step2').style.pointerEvents = 'auto';
 
+        if (currentSession) renderResults();
         showToast(`识别为: ${typeNames[data.type]}`, 'success');
       } catch (err) {
         showToast(`上传失败: ${err.message}`, 'error');
@@ -354,7 +356,8 @@
       document.getElementById('statErrors').textContent = errorCount;
 
       document.getElementById('toolbarInfo').textContent =
-        templateType === 'skycastle' ? '副本仅含本批 PO。按表名从第 3 行复制明细。' : templateId ? `将写入: ${document.getElementById('templateName').textContent}` : '请先上传排期Excel';
+        templateType === 'jaz_costume' ? '仅导出本批明细。接单从第 3 行复制，客排、仓排从第 2 行复制。新单黄色，转单粉色，已有行只标黄改动格。'
+        : templateType === 'skycastle' ? '副本仅含本批 PO。按表名从第 3 行复制明细。' : templateId ? `将写入: ${document.getElementById('templateName').textContent}` : '请先上传排期Excel';
 
       // Cards
       const container = document.getElementById('poCards');
@@ -375,7 +378,12 @@
           : po.client === 'JAZ' ? 'badge-jaz'
           : 'badge-skycastle';
         const badgeText = po.error ? '解析异常' : po.client;
-        const statusBadge = po.isRevised
+        const costume = templateType === 'jaz_costume' && po.client === 'JAZ';
+        const details = costume ? (po.items || []).map(item => jwcRules.describe(po,item)) : [];
+        const transfers = details.filter(d => d.original).length;
+        const statusBadge = costume && !po.isRevised && transfers
+          ? '<span class="po-badge" style="background:#eca7e6">' + (transfers === details.length ? '转单' : '含转单') + '</span>'
+          : po.isRevised
           ? '<span class="po-badge badge-revised">修改单</span>'
           : '<span class="po-badge badge-new">新单</span>';
 
@@ -403,6 +411,7 @@
             <span>版本: <strong>${escapeHtml(po.poVersion || '-')}</strong></span>
             <span>客户: <strong>${escapeHtml(po.customerName || '-')}</strong></span>
             <span>走货期: <strong>${escapeHtml(po.shipDate || '-')}</strong></span>
+            ${costume && po.moqFee ? '<span>MOQ 费用 $' + escapeHtml(String(po.moqFee)) + '（单列核对，不计入货品）</span>' : ''}
           `;
         }
 
@@ -421,7 +430,7 @@
                     <th class="text-right">数量</th>
                     <th class="text-right">单价USD</th>
                     <th class="text-right">金额USD</th>
-                    <th>工厂</th>
+                    <th>${costume ? '送往工厂' : '工厂'}</th>
                     <th>备注</th>
                     <th></th>
                   </tr>
@@ -432,13 +441,15 @@
                       <td class="text-muted">${itemIdx + 1}</td>
                       <td><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="partNo">${escapeHtml(item.partNo)}</span></td>
                       <td><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="description">${escapeHtml(item.description || '')}</span>
-                        ${(item.customerPackaging || po.packaging) ? `<div class="text-muted">包装版本 · ${escapeHtml(item.customerPackaging || po.packaging)}</div>` : ''}</td>
+                        ${costume ? `<div class="text-muted">${details[itemIdx].warehouse ? 'JWC仓排' : 'JWC客排'} · ${details[itemIdx].original ? '转单' : po.isRevised ? '核对修改' : '新单'} · ${escapeHtml(details[itemIdx].packaging || '包装版本待核对')}${details[itemIdx].comp ? ' · 48 件/箱' : ''}</div>`
+                        : (item.customerPackaging || po.packaging) ? `<div class="text-muted">包装版本 · ${escapeHtml(item.customerPackaging || po.packaging)}</div>` : ''}</td>
                       <td><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="dueDate">${escapeHtml(item.dueDate)}</span></td>
                       <td><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="country">${escapeHtml(item.country)}</span></td>
                       <td class="text-right"><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="quantity">${item.quantity.toLocaleString()}</span></td>
                       <td class="text-right"><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="unitPrice">${item.unitPrice.toFixed(4)}</span></td>
                       <td class="text-right"><strong>${item.amount.toLocaleString('en-US', {minimumFractionDigits: 2})}</strong></td>
-                      <td><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="factory">${escapeHtml(item.factory || '')}</span></td>
+                      <td><span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="factory">${escapeHtml(costume && details[itemIdx].comp ? details[itemIdx].factory : item.factory || '')}</span>
+                        ${costume && details[itemIdx].comp && !details[itemIdx].factory ? '<div class="text-error">请核对送厂名称</div>' : ''}</td>
                       <td>
                         <span class="editable" contenteditable="true" data-po="${poIdx}" data-item="${itemIdx}" data-field="remark">${escapeHtml(item.remark || '')}</span>
                         ${item.divertedFrom ? `<br><span style="color:#9C0006;font-size:11px">从 PO#${escapeHtml(item.divertedFrom.sourcePO)} 扣入 ${escapeHtml(item.divertedFrom.qty)}个</span>` : ''}
@@ -474,6 +485,8 @@
             </div>
           </div>
           <div class="po-meta">${metaHtml}</div>
+          ${costume && po.balanceWarning ? '<div class="text-error">' + escapeHtml(po.balanceWarning) + '</div>' : ''}
+          ${costume ? (po.balances || []).map(b=>`<div class="po-meta"><strong>${escapeHtml(b.sku)} · PO 共 ${escapeHtml(b.gross)} 件，已转出 ${escapeHtml(b.transferred)} 件，副本保留 ${escapeHtml(b.quantity)} 件</strong></div>`).join('') : ''}
           ${tableHtml}
         `;
         container.appendChild(card);
@@ -502,6 +515,7 @@
       }
 
       currentResults[poIdx].items[itemIdx][field] = value;
+      if (templateType === 'jaz_costume' && ['quantity','partNo'].includes(field)) invalidateBalance(poIdx);
 
       // Recalculate amount
       if (field === 'quantity' || field === 'unitPrice') {
@@ -510,11 +524,19 @@
         renderResults();
       }
 
+      if (templateType === 'jaz_costume' && ['factory','partNo','remark'].includes(field)) renderResults();
       // Save to server
       saveSession();
     }
 
+    function invalidateBalance(poIdx) {
+      const po = currentResults[poIdx];
+      if (!po.balances?.length) return;
+      po.balances = [];
+      po.balanceWarning = '明细已改动，下载时将重新核对转单数量';
+    }
     function deleteItem(poIdx, itemIdx) {
+      invalidateBalance(poIdx);
       currentResults[poIdx].items.splice(itemIdx, 1);
       renderResults();
       saveSession();
@@ -570,7 +592,7 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${templateType === 'skycastle' ? '排期粘贴副本' : '排期_已入录'}_${new Date().toLocaleDateString('zh-CN')}.xlsx`;
+        a.download = `${templateType === 'jaz_costume' ? 'JWC戏服排期粘贴副本' : templateType === 'skycastle' ? '排期粘贴副本' : '排期_已入录'}_${new Date().toLocaleDateString('zh-CN')}.xlsx`;
         a.click();
         URL.revokeObjectURL(url);
         showToast('排期文件已生成', 'success');

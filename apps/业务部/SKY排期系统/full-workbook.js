@@ -44,36 +44,43 @@ async function createDateWriter(zip, book, strings) {
   const workbookPr = children(book.documentElement, 'workbookPr')[0];
   const offset = ['1', 'true'].includes(workbookPr?.getAttribute('date1904')) ? 1462 : 0;
   const addedStyles = new Map();
-  const yellowStyles = new Map();
-  let yellowId;
-  function highlight(cell) {
-    const index = Number(cell.getAttribute('s') || 0);
-    if (yellowId === undefined) {
-      const fills = children(root,'fills')[0];
-      const entries = children(fills,'fill');
-      yellowId = entries.findIndex(f => {
-        const pattern = children(f,'patternFill')[0];
+  const variants = new Map();
+  const fills = children(root,'fills')[0];
+  const palette = new Map();
+  function highlight(cell, rgb = 'FFFFFF00') {
+    if (!palette.has(rgb)) {
+      const entries = children(fills, 'fill');
+      let id = entries.findIndex(fill => {
+        const pattern = children(fill,'patternFill')[0];
+        if (!rgb) return pattern?.getAttribute('patternType') === 'none';
         return pattern?.getAttribute('patternType') === 'solid' &&
-          children(pattern,'fgColor')[0]?.getAttribute('rgb') === 'FFFFFF00';
+          children(pattern,'fgColor')[0]?.getAttribute('rgb') === rgb;
       });
-      if (yellowId < 0) {
+      if (id < 0) {
         const fill = styles.createElementNS(NS,'fill');
         const pattern = styles.createElementNS(NS,'patternFill');
-        pattern.setAttribute('patternType','solid');
-        const color = styles.createElementNS(NS,'fgColor');
-        color.setAttribute('rgb','FFFFFF00');
-        pattern.appendChild(color); fill.appendChild(pattern); fills.appendChild(fill);
-        yellowId = entries.length; fills.setAttribute('count',String(yellowId+1));
+        pattern.setAttribute('patternType',rgb ? 'solid' : 'none');
+        if (rgb) {
+          const color = styles.createElementNS(NS,'fgColor');
+          color.setAttribute('rgb',rgb);
+          pattern.appendChild(color);
+        }
+        fill.appendChild(pattern); fills.appendChild(fill);
+        id = entries.length; fills.setAttribute('count',String(id+1));
       }
+      palette.set(rgb,id);
     }
-    if (Number(styleRows[index].getAttribute('fillId'))===yellowId) return;
-    if (!yellowStyles.has(index)) {
-      const clone=styleRows[index].cloneNode(true);
-      clone.setAttribute('fillId',String(yellowId)); clone.setAttribute('applyFill','1');
-      yellowStyles.set(index,styleRows.length);
-      xfs.appendChild(clone);styleRows.push(clone);xfs.setAttribute('count',String(styleRows.length));
+    const index = Number(cell.getAttribute('s') || 0);
+    const id = palette.get(rgb);
+    if (Number(styleRows[index].getAttribute('fillId')) === id) return;
+    const key = index + ':' + id;
+    if (!variants.has(key)) {
+      const clone = styleRows[index].cloneNode(true);
+      clone.setAttribute('fillId',String(id)); clone.setAttribute('applyFill','1');
+      variants.set(key,styleRows.length);
+      xfs.appendChild(clone); styleRows.push(clone); xfs.setAttribute('count',String(styleRows.length));
     }
-    cell.setAttribute('s',String(yellowStyles.get(index)));
+    cell.setAttribute('s',String(variants.get(key)));
   }
   return {
     highlight, offset, strings,
@@ -112,7 +119,7 @@ async function createDateWriter(zip, book, strings) {
       return value - offset;
     },
     save() {
-      if (addedStyles.size || yellowStyles.size) zip.file('xl/styles.xml', xml.serializeToString(styles));
+      if (addedStyles.size || variants.size) zip.file('xl/styles.xml', xml.serializeToString(styles));
     },
   };
 }
@@ -413,6 +420,9 @@ async function writePasteStyles(template, destination, copy, layouts) {
   const output = await JSZip.loadAsync(await copy.xlsx.writeBuffer());
   const sourceFiles = await sheetFiles(source), outputFiles = await sheetFiles(output);
   output.file('xl/styles.xml', await source.file('xl/styles.xml').async('nodebuffer'));
+  if (source.file('xl/theme/theme1.xml')) {
+    output.file('xl/theme/theme1.xml', await source.file('xl/theme/theme1.xml').async('nodebuffer'));
+  }
   const book = await readXml(output, 'xl/workbook.xml');
   const styles = await createDateWriter(output, book, []);
   for (const [name, layout] of layouts) {
@@ -434,7 +444,7 @@ async function writePasteStyles(template, destination, copy, layouts) {
       }
     });
     parser.on('closetag', tag => { if (tag.local === 'row') selected = undefined; });
-    parser.write(await source.file(sourceFiles.get(name)).async('string')).close();
+    parser.write(await source.file(sourceFiles.get(layout.sourceName || name)).async('string')).close();
     const file = outputFiles.get(name);
     const sheet = await readXml(output, file);
     for (const row of elements(sheet, 'row')) {
@@ -445,6 +455,7 @@ async function writePasteStyles(template, destination, copy, layouts) {
         cell.setAttribute('s', originalStyle);
         if (layout.dates.has(ref)) styles.write(cell, 0, 'yyyy/mm/dd');
         if (layout.changed.has(ref)) styles.highlight(cell);
+        else if (layout.rowColors?.has(+row.getAttribute('r'))) styles.highlight(cell, layout.rowColors.get(+row.getAttribute('r')));
       }
     }
     output.file(file, xml.serializeToString(sheet));

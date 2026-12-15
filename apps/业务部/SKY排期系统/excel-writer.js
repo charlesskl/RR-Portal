@@ -8,6 +8,7 @@
  * 颜色：新增蓝色，扣数红色提示
  */
 const ExcelJS = require('exceljs');
+const jwcRules = require('./public/jwc-rules');
 
 // exceljs共享公式问题已在 node_modules/exceljs/lib/xlsx/xform/sheet/cell-xform.js 中修复
 
@@ -527,7 +528,7 @@ async function writeToExcel(excelPath, poResults, options = {}) {
     return { wb, type };
 
   } else if (type === 'jaz_plastic' || type === 'jaz_costume') {
-    pasteWriteJaz(wb, raw, poResults, lookup, type);
+    pasteWriteJaz(wb, raw, poResults, lookup, type, options.pasteOnly);
     buildDivertSheet(wb, poResults);
     return { wb, type, orders: poResults };
 
@@ -946,10 +947,18 @@ function extractMoldFactory(notes) {
   return '';
 }
 
-function pasteWriteJaz(wb, raw, poResults, lookup, type) {
+function pasteWriteJaz(wb, raw, poResults, lookup, type, pasteOnly) {
   const XLSX_utils = require('xlsx').utils;
   const isPlastic = type === 'jaz_plastic';
   const jwc = isPlastic ? null : require('./jwc-layout').createPlan(raw, poResults);
+  if (jwc && pasteOnly) {
+    const {transferIndex,reconcileTransfers} = require('./jwc-layout');
+    const index = transferIndex(jwc.order);
+    for (const po of poResults) {
+      po.items = po.items.map(({balanceFormula,...item})=>item);
+      po.items = reconcileTransfers(jwc,po,index).items;
+    }
+  }
   const orderCols = isPlastic ? JAZ_COLS.plastic.order : jwc.order.cols;
 
   // sheet 名字
@@ -984,7 +993,7 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
   }
 
   // 建已有数据索引用于 diff
-  const existingItems = buildJazExistingItemsMap(raw, type, jwc);
+  const existingItems = jwc ? {} : buildJazExistingItemsMap(raw, type, jwc);
 
   for (const po of poResults) {
     if (po.client !== 'JAZ' || po.error || !po.items) continue;
@@ -994,11 +1003,12 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       const productName = prodInfo['名称'] || prodInfo['产品名称'] || item.description || '';
 
       // 路由到 客排 or 仓排
+      const detail = jwc && jwcRules.describe(po, item);
       const isJazPO = /^JAZ\d+/i.test(po.poNumber);
-      const isComp = /^COMP/i.test(item.partNo);
+      const isComp = detail ? detail.comp : /^COMP/i.test(item.partNo);
       // 戏服 COMP 强制客排
       const toWarehouse = !isComp && isJazPO;
-      const destination = jwc?.route(po, item, toWarehouse);
+      const destination = jwc && (detail.warehouse ? jwc.wh : jwc.cust);
       const targetWs = (jwc ? destination === jwc.wh : toWarehouse) ? wsWh : wsCust;
       const COLS = jwc ? {order:orderCols, sched:destination.cols} : JAZ_COLS.plastic;
       const workshop = prodInfo['生产车间'] || (isComp ? '湖南' : '华登');
@@ -1009,15 +1019,17 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       const markInfo = isComp ? '空白周装箱' : '欠';
       const outerLabel = isComp ? '无' : '欠';
       const custLabel = isComp ? '无' : '欠';
-      const packaging = isComp ? '半成品无包装要求' : (po.packaging || '');
-      const remark = isComp ? (extractMoldFactory(po.notes) || '送去外厂（请查看PO确认工厂）') : '';
+      const packaging = detail ? detail.packaging : isComp ? '半成品无包装要求' : (po.packaging || '');
+      const originalPO = detail ? detail.original : item.divertedFrom?.sourcePO;
+      const remark = detail ? String(item.remark || '').trim()
+        : isComp ? (extractMoldFactory(po.notes) || '送去外厂（请查看PO确认工厂）') : '';
 
       // -- 接单 sheet --
       const oRow = wsOrder.addRow([]);
       setCellRow(oRow, COLS.order.orderDate, po.poDate);
       setCellRow(oRow, COLS.order.shipDate, item.dueDate || po.shipDate);
       setCellRow(oRow, COLS.order.poVersion, po.poVersion);
-      setCellRow(oRow, COLS.order.originalPO, item.divertedFrom ? item.divertedFrom.sourcePO : '');
+      setCellRow(oRow, COLS.order.originalPO, originalPO);
       if (COLS.order.customerPO) setCellRow(oRow, COLS.order.customerPO, po.customerPO);
       setCellRow(oRow, COLS.order.currentPO, po.poNumber);
       setCellRow(oRow, COLS.order.partNo, item.partNo);
@@ -1030,7 +1042,7 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
         setCellRow(oRow, COLS.order.series, series);
       }
       const pc = isPlastic ? matchProdCol(pMap, item.partNo) : pMap[item.partNo];
-      if (jwc && !pc && jwc.order.matrixFormula) {
+      if (jwc && !pasteOnly && !pc && jwc.order.matrixFormula) {
         throw Error('JWC接单表头缺少货号 ' + item.partNo + '，请补充对应货号列后再导出，以免公式漏算');
       }
       if (pc >= 0) setCellRow(oRow, pc, item.quantity);
@@ -1063,7 +1075,7 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       if (!isPlastic && COLS.sched.workshop) {
         setCellRow(sRow, COLS.sched.workshop, workshop);
       }
-      setCellRow(sRow, COLS.sched.originalPO, item.divertedFrom ? item.divertedFrom.sourcePO : '');
+      setCellRow(sRow, COLS.sched.originalPO, originalPO);
       if (COLS.sched.customerPO) setCellRow(sRow, COLS.sched.customerPO, po.customerPO);
       setCellRow(sRow, COLS.sched.currentPO, po.poNumber);
       setCellRow(sRow, COLS.sched.partNo, item.partNo);
@@ -1077,6 +1089,8 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       setCellRow(sRow, COLS.sched.outerLabel, outerLabel);
       setCellRow(sRow, COLS.sched.custLabel, custLabel);
       setCellRow(sRow, COLS.sched.packaging, packaging);
+      if (detail) sRow.jwcDetail = detail;
+      if (jwc && pasteOnly) oRow.balanceFormula = sRow.balanceFormula = item.balanceFormula;
       if (remark) setCellRow(sRow, COLS.sched.remark, remark);
       setCellRow(sRow, COLS.sched.unitPrice, item.unitPrice);
       setCellRow(sRow, COLS.sched.amount, item.amount);

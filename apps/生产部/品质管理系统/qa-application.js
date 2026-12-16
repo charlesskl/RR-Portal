@@ -107,9 +107,20 @@
     return { ...data, productName:'', description:numbered };
   }
   function withoutAutomaticReportNumber(data, context = session) {
-    const match = typeof data?.reportNo === 'string' && /^QA-\d{8}-(M?\d+)$/.exec(data.reportNo.trim());
-    const automatic = match && (context?.recordIds ? /^M\d+$/.test(match[1]) : match[1] === String(context?.record?.id));
-    return automatic ? { ...data, reportNo:'' } : data;
+    const match = typeof data?.reportNo === 'string' && /^QA-(\d{4})(\d{2})(\d{2})-(M?\d+)$/.exec(data.reportNo);
+    if (!match) return data;
+    const [,year,month,day,suffix] = match;
+    const date = year + '-' + month + '-' + day;
+    const start = Date.parse(date + 'T00:00:00Z');
+    if (!Number.isFinite(start) || new Date(start).toISOString().slice(0,10) !== date) return data;
+    if (context?.recordIds) {
+      // Old merged numbers used Date.now() on the same local calendar day.
+      // Allow the sender's time zone (UTC-12 to UTC+14), not arbitrary M-prefixed lab IDs.
+      if (!/^M[1-9]\d{12}$/.test(suffix)) return data;
+      const hours = (Number(suffix.slice(1)) - start) / 3600000;
+      if (hours < -14 || hours >= 36) return data;
+    } else if (suffix !== String(context?.record?.id)) return data;
+    return { ...data, reportNo:'' };
   }
   function sameEditableValues(left, right) {
     const normalize = data => ({ ...withoutAutomaticReportNumber(singleNameInDescription(data)),
@@ -217,11 +228,14 @@
       const application = await requestApplication(context);
       if (session !== context) return;
       context.version = application?.version || 0;
-      context.savedJSON = JSON.stringify(application?.data || context.defaults);
       context.loaded = true;
       context.loadFailed = false;
       context.conflicted = false;
-      applyValues(application?.data || context.defaults);
+      const saved = application?.data || context.defaults;
+      applyValues(saved);
+      // Hiding a legacy number is a presentation change. Set the clean baseline
+      // before applying any local draft so real edits still participate in conflict checks.
+      context.savedJSON = JSON.stringify(saved.reportNo && !value('reportNo') ? formValues() : saved);
       const draft = readDraft(context);
       let restoredDraft = false;
       if (preferSaved) {

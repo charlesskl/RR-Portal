@@ -106,8 +106,13 @@
     if (numbered.length > 2000) return data;
     return { ...data, productName:'', description:numbered };
   }
+  function withoutAutomaticReportNumber(data, context = session) {
+    const match = typeof data?.reportNo === 'string' && /^QA-\d{8}-(M?\d+)$/.exec(data.reportNo.trim());
+    const automatic = match && (context?.recordIds ? /^M\d+$/.test(match[1]) : match[1] === String(context?.record?.id));
+    return automatic ? { ...data, reportNo:'' } : data;
+  }
   function sameEditableValues(left, right) {
-    const normalize = data => ({ ...singleNameInDescription(data),
+    const normalize = data => ({ ...withoutAutomaticReportNumber(singleNameInDescription(data)),
       requester:typeof data?.requester === 'string' && data.requester.trim() ? data.requester : session?.defaults?.requester || '',
       supplier:typeof data?.supplier === 'string' ? data.supplier : session?.defaults?.supplier || '',
       deliveryNo:typeof data?.deliveryNo === 'string' ? data.deliveryNo : session?.defaults?.deliveryNo || '' });
@@ -150,7 +155,7 @@
     }
   }
   function applyValues(data) {
-    data = singleNameInDescription(data);
+    data = withoutAutomaticReportNumber(singleNameInDescription(data));
     for (const key of ['customer','productName','productNo','department','requester','ageGrade','source','receivedDate','sampleQty','description','reportNo','stage','purpose','language','supplier','deliveryNo']) {
       if (typeof data[key] === 'string') document.getElementById('qa_' + key).value = data[key];
     }
@@ -337,7 +342,7 @@
             ${field('source','样板来源', 'text', 'maxlength="80"')}${field('receivedDate','到板日期', 'date')}${optionField('sampleQty','样板数量',60,'选择或手动填写数量')}
             <label class="form-group qa-form-wide"><span>样板描述</span><textarea class="form-input" id="qa_description" rows="5" maxlength="2000" placeholder="填写样板状态、测试要求或需要说明的内容"></textarea></label>
             <div class="qa-form-wide qa-source-fields">${field('supplier','供应商（描述栏底部）','text','maxlength="2000"')}${field('deliveryNo','送货单号（描述栏底部）','text','maxlength="4000"')}</div>
-            ${field('reportNo','报告编号（可修改）', 'text', 'maxlength="100"')}
+            ${field('reportNo','报告编号（选填）', 'text', 'maxlength="100"')}
             <label class="form-group"><span>报告语言</span><select class="form-input" id="qa_language"><option value="zh">中文报告</option><option value="en">ENG.REP</option></select></label>
             <label class="form-group"><span>测试阶段（选填）</span><select class="form-input" id="qa_stage"><option value="">未选择</option>${['ES/EP','FEP','PP','PS','Others'].map(v => `<option>${v}</option>`).join('')}</select></label>
             <label class="form-group qa-form-wide"><span>测试目的（选填）</span><input class="form-input" id="qa_purpose" maxlength="180"></label>
@@ -424,7 +429,7 @@
       receivedDate:today, sampleQty:'',
       description:records.map((item,index) => (index+1) + '. ' + (item.productName || '未填写款式名称') +
         (productNos.length > 1 ? '（货号：' + (item.productNo || '未填写') + '）' : '')).join('\n'),
-      reportNo:'QA-' + today.replace(/-/g,'') + '-' + (combined ? 'M' + Date.now() : record.id),
+      reportNo:'',
       language:'zh', stage:'', purpose:'', ...sourceDefaults(records),
     };
     return { record,recordIds,records,defaults };

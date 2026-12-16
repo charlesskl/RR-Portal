@@ -43,6 +43,27 @@ test('loading a saved application preserves its chosen date and applicant',()=>{
  assert.equal(fields.requester,'张三');assert.equal(fields.receivedDate,'2026-10-30');
  assert.equal(fields.sampleQty,'8 PCS');assert.equal(fields.description,'已填写的样板描述');
 });
+test('single and merged applications start with an empty report number',()=>{
+ const h=harness(),records=[{id:1,productNo:'P-1',productName:'样板A'},{id:2,productNo:'P-1',productName:'样板B'}];
+ assert.equal(h.fixture.applicationSelection(1,records,'2026-12-16').defaults.reportNo,'');
+ const merged=h.fixture.applicationSelection([1,2],records,'2026-12-16');
+ assert.equal(merged.defaults.reportNo,'');assert.equal(merged.record.id,'group:1,2');
+});
+test('legacy automatic report numbers are blanked without losing saved sample details or inventing a draft conflict',()=>{
+ for(const combined of [false,true]){
+  const h=harness();if(combined){h.context.record={id:'group:1,2'};h.context.recordIds=[1,2];}
+  const saved={...h.fixture.formValues(),reportNo:combined?'QA-20261209-M1790000000000':'QA-20261209-1',requester:'王雨',sampleQty:'12PCS',receivedDate:'2026-12-09',description:'1. 已保存的样板描述'};
+  h.fixture.applyValues(saved);const actual=h.fixture.formValues();
+  assert.equal(actual.reportNo,'');assert.equal(actual.requester,'王雨');assert.equal(actual.sampleQty,'12PCS');assert.equal(actual.receivedDate,'2026-12-09');assert.equal(actual.description,saved.description);
+  assert.equal(h.fixture.sameEditableValues(saved,actual),true);assert.notEqual(saved.reportNo,'');
+ }
+});
+test('manually assigned report numbers remain optional and editable',()=>{
+ const h=harness(),saved={...h.fixture.formValues(),reportNo:'LAB-2026-019'};
+ h.fixture.applyValues(saved);assert.equal(h.fixture.formValues().reportNo,'LAB-2026-019');
+ h.el('qa_reportNo').value='LAB-2026-020';assert.equal(h.fixture.sameEditableValues(saved,h.fixture.formValues()),false);
+ h.el('qa_reportNo').value='';assert.equal(h.fixture.formValues().reportNo,'');
+});
 test('date edits survive changes to other fields and a change of calendar day',()=>{
  const h=harness();h.el('qa_requester').value='实际申请人';h.el('qa_receivedDate').value='2026-11-03';h.setDay('2026-12-02');
  h.change('12 PCS');assert.equal(h.fixture.formValues().receivedDate,'2026-11-03');assert.equal(h.fixture.formValues().requester,'实际申请人');

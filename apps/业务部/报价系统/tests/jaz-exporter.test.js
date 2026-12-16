@@ -70,6 +70,9 @@ test('JAZ preserves customer sheets and prices material and injection labor once
   assert.equal(JSON.stringify(model), original);
   assert.deepEqual(wb.worksheets.map(s => s.name), ['VQF(CN)', 'PCE', 'tool plan']);
   assert.equal(wb.model.media.length, 2);
+  assert.equal(pce.getCell('C9').value, 'Mold Identifier');
+  for (let row = 10; row <= 35; row++) assert.equal(pce.getCell(`C${row}`).value, null);
+  assert.equal(wb.getWorksheet('tool plan').getCell('B5').value, 'SYNTHETIC-M1');
   near(pce.getCell('Q10').result, 2 * 10 * 1.03 * 2.0439 / 1000);
   near(pce.getCell('J10').result, 1.08/.98/7.8);
   near(pce.getCell('Q104').result, 1.08/.98/7.8);

@@ -4,6 +4,7 @@ const ExcelJS = require('exceljs');
 const { findHeaders, cellValue } = require('./jaz-layout');
 const { createJazModel, validateJazModel, calculateJazModel } = require('./jaz-model');
 const { readDecorationOperations } = require('./jaz-decoration');
+const { captureNominatedPrice } = require('./jaz-nominated-electronic');
 const CORE = { D61:'main_cost_hkd',D62:'surcharge_hkd',D65:'freight_hkd',D66:'lifting_hkd',D68:'main_multiplier',D72:'divisor',D74:'final_before_amortization_usd',D75:'mold_amortization_usd',D76:'final_usd',D77:'quoted_tooling_usd' };
 function fail(message, unsupported=false) {return Object.assign(new Error(`JAZ识别: ${message}`),{status:400,code:unsupported?'JAZ_SEMANTIC_UNSUPPORTED':'JAZ_IMPORT_INVALID'});}
 const normal = value => String(value??'').replace(/[\s：:]/g,'').replace(/（/g,'(').replace(/）/g,')').toUpperCase();
@@ -76,8 +77,16 @@ async function parseSemanticJaz(buffer, options={}) {
     model.blocks[group].push({description:sourceQty===0&&cost>0?`${name} (per-product allowance)`:name,quantity,unit_price_hkd:cost/quantity,pricing_group:'main',source:{sheet:ws.name,cells:{amount_hkd:costCell.address}}});
   }
   for(const cell of [freight,lifting])model.blocks.transport.push({description:String(cellValue(ws.getCell(cell.row,cell.col-1))),quantity:1,unit_price_hkd:numeric(cell),source:{sheet:ws.name,cells:{amount_hkd:cell.address}}});
+  for (const electronic of model.blocks.electronic) {
+    const amount = ws.getCell(electronic.source.cells.amount_hkd);
+    const quantity = ws.getCell(amount.row, amount.col - 1);
+    electronic.source.cells.quantity = quantity.address;
+    captureNominatedPrice(electronic, { amountFormula: formula(amount), quantityCell: quantity.address,
+      rmbRateCell: right(fxLabels[0]).address, rmbPerHkd: p.fx_rmb_per_hkd,
+      usdFormula: formula(ws.getCell(amount.row, amount.col + 1)) });
+  }
   const specialLabel=label(/^电子不含税/,true);
-  if(specialLabel){const special=right(specialLabel), factor=formula(special).match(/\*(\d+(?:\.\d+)?)$/);if(!factor||Number(factor[1])<=0)throw fail('独立电子加价倍率无法确认');p.electronic_multiplier=Number(factor[1]);model.blocks.electronic.push({description:'PCBA (separate markup)',quantity:1,unit_price_hkd:numeric(special)/p.electronic_multiplier,pricing_group:'special',source:{sheet:ws.name,cells:{marked_amount_hkd:special.address}}});}
+  if(specialLabel){const special=right(specialLabel), factor=formula(special).match(/\*(\d+(?:\.\d+)?)$/);if(factor&&Number(factor[1])<=0)throw fail('独立电子加价倍率无效');p.electronic_multiplier=factor?Number(factor[1]):1;model.blocks.electronic.push({description:'PCBA (separate markup)',quantity:1,unit_price_hkd:numeric(special)/p.electronic_multiplier,pricing_group:'special',source:{sheet:ws.name,marked_amount_hkd:numeric(special),cells:{marked_amount_hkd:special.address}}});}
   const toolTotal=label(/^模具总计$/,true), subsidy=label(/^预计客补贴模费/,true), allocation=label(/^模费按.*产品分摊$/,true), rr=label(/^RR模费$/,true);
   if(toolTotal&&subsidy&&allocation&&rr){
     const hk=right(toolTotal),us=ws.getCell(hk.row,hk.col+1),subHk=right(subsidy),subUs=ws.getCell(subHk.row,subHk.col+1),allocHk=right(allocation),allocUs=ws.getCell(allocHk.row,allocHk.col+1),rrHk=right(rr),rrUs=ws.getCell(rrHk.row,rrHk.col+1);

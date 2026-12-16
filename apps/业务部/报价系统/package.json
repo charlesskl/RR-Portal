@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",
-    "test:jaz": "node --test tests/jaz-model.test.js tests/jaz-parser.test.js tests/jaz-exporter.test.js tests/jaz-api.test.js tests/jaz-translation.test.js"
+    "test:jaz": "node --test tests/jaz-model.test.js tests/jaz-parser.test.js tests/jaz-exporter.test.js tests/jaz-api.test.js tests/jaz-translation.test.js tests/jaz-pcba.test.js"
   },
   "keywords": [],
   "author": "",

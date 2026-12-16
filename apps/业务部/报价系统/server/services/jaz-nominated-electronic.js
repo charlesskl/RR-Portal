@@ -1,8 +1,6 @@
 'use strict';
 
-function nominatedElectronic(row) {
-  return /客[户戶]?指定供[应應货貨]商|customer[-\s]*nominated\s+supplier/i.test(row.description || '');
-}
+const nominatedElectronic = require('../../client/js/jaz-electronic');
 function fail(message) { return Object.assign(new Error(`JAZ: ${message}`), { status: 400 }); }
 function escaped(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 function captureNominatedPrice(row, { amountFormula, quantityCell, rmbRateCell, rmbPerHkd, usdFormula = '' }) {
@@ -29,7 +27,12 @@ function captureNominatedPrice(row, { amountFormula, quantityCell, rmbRateCell, 
 }
 function applyNominatedElectronics(model) {
   for (const row of model.blocks.electronic) {
-    if (!nominatedElectronic(row)) continue;
+    if (!nominatedElectronic(row)) {
+      if (Object.hasOwn(row, 'nominated_unit_rmb') || Object.hasOwn(row, 'nominated_fx_rmb_per_usd')) {
+        throw fail('电子件名称已变更，请刷新后确认港币单价，不能沿用客指定供应商人民币价格');
+      }
+      continue;
+    }
     if (!Object.hasOwn(row, 'nominated_unit_rmb')) row.nominated_unit_rmb = row.source?.nominated_unit_rmb ?? null;
     if (!Object.hasOwn(row, 'nominated_fx_rmb_per_usd')) row.nominated_fx_rmb_per_usd = row.source?.nominated_fx_rmb_per_usd ?? 7;
     model.pricing.nominated_electronic_basis = 'original_rmb';

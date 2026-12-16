@@ -23,7 +23,7 @@ router.get('/:versionId', async (req, res) => {
     let buffer;
     if (version.format_type === 'jaz') {
       const translated = await translateJazModel(jazModel);
-      buffer = await exportJazVersion(translated.model);
+      buffer = await exportJazVersion(translated.model, { preserveElectronicBasis: version.status === 'final' });
     } else if (version.format_type === 'spin') {
       buffer = await exportSpinVersion(req.params.versionId);
     } else {

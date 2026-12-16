@@ -90,3 +90,59 @@ test('unconfirmed nominated prices stay editable and cannot export a guessed pri
  assert.equal(calculateJazModel(withJazCustomerPricing(draft)).blocks.electronic.total_usd,0);
  draft.blocks.electronic[0].nominated_fx_rmb_per_usd=0;assert.throws(()=>calculateJazModel(draft),/人民币兑美元|正/);
 });
+
+test('cleared summary never falls back to a captured amount and a zero price is retained', async () => {
+  const m = withJazTemplateFormulas((await parsed()).model);
+  const r = m.blocks.electronic.find(sourcePcba);
+  r.pcba_summary_hkd = null;
+  assert.throws(() => withJazCustomerPricing(m), /请填写有效的 PCBA/);
+  r.pcba_summary_hkd = 0;
+  near(calculateJazModel(withJazCustomerPricing(m)).blocks.electronic.rows.find(sourcePcba).amount_usd, 0);
+});
+
+test('detail formula keeps the PCBA exclusion linked when the exported row changes', async () => {
+  const m = withJazCustomerPricing((await parsed()).model);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(await exportJazVersion(m));
+  const f = wb.getWorksheet('PCE').getCell('Q131').formula;
+  assert.doesNotMatch(f, /2\.2\/0\.98/);
+  assert.equal(f.match(/PCE!Q62/g).length, 4);
+});
+
+test('manually relocated nominated line uses its own quantity and USD formula', async () => {
+  const w = fixture(), s = w.getWorksheet('SYNTHETIC-CASE');
+  s.getCell('A95').value = 'LED灯板（客指定供应商）';
+  s.getCell('C95').value = 2;
+  s.getCell('D95').value = { formula: '10.8/$C$9*C95', result: 27 };
+  s.getCell('E95').value = { formula: '10.8*C95/6.5', result: 21.6/6.5 };
+  s.getCell('D61').value = 36.4;
+  const total = ((36.4 + 0.5 + 1 + 2) * 1.2 + 2.2) / 0.9 / 10;
+  s.getCell('D74').value = { formula:'D73/10', result:total };
+  s.getCell('D76').value = total + 0.1;
+  const imported = await parseJazWorkbook(Buffer.from(await w.xlsx.writeBuffer()), {layout:{addresses:{D49:'D95'}}});
+  const row = calculateJazModel(withJazTemplateFormulas(imported.model)).blocks.electronic.rows[0];
+  assert.equal(row.nominated_fx_rmb_per_usd, 6.5);
+  near(row.amount_usd, 21.6/6.5);
+});
+
+test('a renamed ordinary part cannot silently ignore a still-present RMB entry', () => {
+  const m = createJazModel({item_no:'RENAME'});
+  const r = {description:'LED灯板（客户指定供应商）',quantity:2,unit_price_hkd:13.5,nominated_unit_rmb:10.8};
+  m.blocks.electronic = [r];
+  near(calculateJazModel(withJazCustomerPricing(m)).blocks.electronic.total_usd,21.6/7);
+  r.description = '普通灯板';
+  assert.throws(() => withJazCustomerPricing(m), /港币单价/);
+  delete r.nominated_unit_rmb;
+  near(calculateJazModel(withJazCustomerPricing(m)).blocks.electronic.total_usd,27/.98/7.8);
+});
+
+test('export rejects extra name-area content before clearing the template', async t => {
+  const fs = require('node:fs/promises'), path = require('node:path');
+  const dir = await fs.mkdtemp(path.join(require('node:os').tmpdir(),'jaz-pce-check-'));
+  t.after(() => fs.rm(dir, {recursive:true,force:true}));
+  const w = new ExcelJS.Workbook(), templatePath = path.join(dir, 'check.xlsx');
+  await w.xlsx.readFile(path.join(__dirname, '../server/templates/JAZ-PCE-template.xlsx'));
+  w.getWorksheet('PCE').getCell('B82').value = 'must retain';
+  await w.xlsx.writeFile(templatePath);
+  await assert.rejects(exportJazVersion((await parsed()).model, {templatePath}), /额外数据/);
+});

@@ -91,14 +91,16 @@ const tab_jaz_quote = (() => {
   function blockHtml(ctx, key, title) {
     const fields = key === 'plastic' ? plasticFields : ordinaryFields, rows = ctx.model.blocks[key];
     const total = ctx.summary?.blocks?.[key];
-    const totalText = ctx.dirty ? '待保存重算' : `HKD ${numberText(total?.total_hkd)} / USD ${numberText(total?.total_usd)}`;
+    const hasRmb = key === 'electronic' && rows.some(row => Object.hasOwn(row, 'nominated_unit_rmb'));
+    const totalText = ctx.dirty ? '待保存重算' : hasRmb ? `USD ${numberText(total?.total_usd)}` : `HKD ${numberText(total?.total_hkd)} / USD ${numberText(total?.total_usd)}`;
     return `<section style="margin-top:24px" aria-label="${title}">
       <div class="toolbar"><span class="toolbar-title">${title}</span><span class="toolbar-spacer"></span>
         <span class="toolbar-stats" data-jaz-total>${totalText}</span><button type="button" class="btn btn-outline" data-add="${key}">+ 新增明细</button></div>
       ${key === 'plastic' ? `<p style="font-size:12px;color:#64748b">${ctx.model.pricing.machine_cost_basis === 'template_hourly' ? 'JAZ样板机工＝小时费率×周期秒÷3600÷模数；已知机型采用共用基数费率，原明细机工不参与计算。' : '机工按注塑机工倍率归入人工，塑胶小计仅含材料。'}</p>` : ''}
       ${key === 'plastic' ? '<p style="font-size:12px;color:#64748b">报客料价按材料名称匹配JAZ共用基数C列常用价（USD/kg），保存后自动匹配并重算。未收录材料按原明细港币料价÷0.98÷7.8折算，可填写确认后的USD/kg料价；已是美元的料价直接使用。</p>' : ''}
       ${key === 'plastic' ? '<p style="font-size:12px;color:#64748b">周期（秒）＝60×60×22÷本行目标数×1.05；修改目标数后自动计算，保留完整精度。</p>' : ''}
-      ${['purchased', 'electronic', 'fabric', 'packaging'].includes(key) ? '<p style="font-size:12px;color:#64748b">物料总费用美元＝用量×单价港币÷0.98÷7.8。</p>' : ''}
+      ${['purchased', 'fabric', 'packaging'].includes(key) ? '<p style="font-size:12px;color:#64748b">物料总费用美元＝用量×单价港币÷0.98÷7.8。</p>' : ''}
+      ${key === 'electronic' ? '<p style="font-size:12px;color:#64748b">客指定供应商按人民币单价 × 用量 ÷ 对应汇率计算美元。普通电子件按港币单价 × 用量 ÷ 0.98 ÷ 7.8，PCBA 按电子汇总金额 ÷ 0.98 ÷ 7.8。切换币种后请重新确认单价。</p>' : ''}
       ${['transport', 'labor'].includes(key) ? '<p style="font-size:12px;color:#64748b">人工及运输费用美元＝用量×单价港币÷0.98÷7.8；注塑机工若采用美元小时费率，直接按机工公式计算。</p>' : ''}
       ${key === 'labor' ? '<p style="font-size:12px;color:#64748b">装工与拆查货统一计入 Assemble &amp; Packaging Labor；生产夹具不计入人工合计和报客价，原始费用保留。</p>' : ''}
       ${key === 'decoration' ? `<div style="display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:12px">${decorationFields.map(field => fieldGroup(field, ctx.model.decoration_operations || {}, 'decoration_operations')).join('')}</div>
@@ -201,7 +203,13 @@ const tab_jaz_quote = (() => {
       catch (error) { showToast('保存失败: ' + error.message, 'error'); }
     });
     form.addEventListener('input', event => update(ctx, event.target));
-    form.addEventListener('change', event => update(ctx, event.target));
+    form.addEventListener('change', event => {
+      const field = event.target;
+      update(ctx, field);
+      if (!ctx.pending && field.dataset.block === 'electronic' && field.dataset.field === 'description') {
+        updateElectronicFields(ctx, field);
+      }
+    });
     form.addEventListener('click', event => {
       const button = event.target.closest('button[data-add], button[data-remove]');
       if (!button || ctx.pending) return;
@@ -212,6 +220,33 @@ const tab_jaz_quote = (() => {
       } else ctx.model.blocks[key].splice(Number(button.dataset.row), 1);
       ctx.dirty = true; ctx.summary = null; paint(ctx);
     });
+  }
+
+  function updateElectronicFields(ctx, field) {
+    const index = Number(field.dataset.row);
+    const row = ctx.model.blocks.electronic[index];
+    if (!row || row.pcba_summary_hkd != null) return;
+    const nominated = isJazNominatedElectronic(row);
+    if (nominated === Object.hasOwn(row, 'nominated_unit_rmb')) return;
+    // Never reinterpret a price entered in the previous currency.
+    row.unit_price_hkd = null;
+    row.pricing_group = 'main';
+    if (nominated) {
+      row.nominated_unit_rmb = null;
+      row.nominated_fx_rmb_per_usd = 7;
+    } else {
+      delete row.nominated_unit_rmb;
+      delete row.nominated_fx_rmb_per_usd;
+    }
+    const tr = field.closest('tr');
+    const body = document.createElement('tbody');
+    body.innerHTML = rowHtml('electronic', row, index);
+    const replacement = body.rows[0];
+    tr.cells[3].replaceWith(replacement.cells[3]);
+    tr.cells[2].replaceWith(replacement.cells[2]);
+    const price = tr.cells[2].querySelector('input');
+    price.required = true;
+    price.placeholder = nominated ? '请填人民币单价' : '请填港币单价';
   }
 
   function update(ctx, field) {

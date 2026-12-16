@@ -21,12 +21,14 @@ function withJazDecorationConversion(input) {
   return model;
 }
 
-function withJazCustomerPricing(input) {
+function withJazCustomerPricing(input, { preserveElectronicBasis = false } = {}) {
   const model = withJazDecorationConversion(input);
   model.pricing.material_conversion = 'divide_098_78';
   model.pricing.service_conversion = 'divide_098_78';
   model.pricing.labor_cost_basis = 'exclude_production_fixture';
-  return applyNominatedElectronics(applyPcbaSummary(applyTargetCycles(applyJazMaterialBasis(model))));
+  applyTargetCycles(applyJazMaterialBasis(model));
+  // Final versions retain the electronic rules stored when they were confirmed.
+  return preserveElectronicBasis ? model : applyNominatedElectronics(applyPcbaSummary(model));
 }
 
 function targetCycleSeconds(targetQty) {

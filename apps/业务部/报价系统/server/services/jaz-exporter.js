@@ -8,6 +8,7 @@ const { usesCostConversion, costUsd } = require('./jaz-currency');
 const { decorationOperationCount } = require('./jaz-decoration');
 const { laborTemplateRow, fabricMetadata, electronicDisplayRows, preserveTemplateNormalFont } = require('./jaz-template-format');
 
+const { checkPackagingArea } = require('./jaz-packaging-format');
 const { applyJazBilingual } = require('./jaz-bilingual-format');
 
 const TEMPLATE = path.join(__dirname, '../templates/JAZ-PCE-template.xlsx');
@@ -92,7 +93,7 @@ function removeParameterSheet(workbook, parameters) {
 }
 
 async function buildJazWorkbook(model, options = {}) {
-  model = withJazCustomerPricing(model);
+  model = withJazCustomerPricing(model, { preserveElectronicBasis: options.preserveElectronicBasis });
   validateJazModel(model, { complete: true });
   const calculated = calculateJazModel(model);
   if (calculated.is_draft) throw inputError('空白JAZ草稿不能导出报价单');
@@ -119,6 +120,7 @@ async function buildJazWorkbook(model, options = {}) {
   const tools = workbook.getWorksheet('tool plan');
   const parameters = workbook.getWorksheet('报价参数') || workbook.getWorksheet('Sheet3');
   if (!pce || !vqf || !tools || !parameters) throw inputError('JAZ模板缺少VQF、PCE、模具计划或报价参数页');
+  checkPackagingArea(pce); // Check before clearRange erases the template data.
   parameters.name = '报价参数';
   // ExcelJS reads this template rule as containsText/notContainsBlanks, then
   // serializes the latter as an invalid operator. Keep its exact formula/style
@@ -176,7 +178,7 @@ async function buildJazWorkbook(model, options = {}) {
   ['注塑明细', '原机工 HKD/件', '损耗系数', '净重 g', '材料 HKD/g'].forEach((label, index) => text(parameters, `${String.fromCharCode(68 + index)}1`, label));
   ['费用明细', '原单价 HKD', '加价分组', '用量'].forEach((label, index) => text(parameters, `${String.fromCharCode(74 + index)}1`, label));
   let sourceRow = 2;
-  const specialCells = [];
+  const specialCells = [], summaryCells = [];
   const quotedUnitUsd = (item, key) => item.nominated_electronic_applied ? item.nominated_unit_rmb / item.nominated_fx_rmb_per_usd : costUsd(item.unit_price_hkd, pricing, key);
   const unitFormula = (item, label, key) => {
     const row = sourceRow++;
@@ -251,7 +253,17 @@ async function buildJazWorkbook(model, options = {}) {
           formula(pce, `N${row}`, terms.length === 1 ? terms[0] : `SUM(${terms.join(',')})`, item.amount_usd);
         } else formula(pce, `N${row}`, unitFormula(item, `${key}: ${item.description}`, key), quotedUnitUsd(item, key));
         formula(pce, `Q${row}`, `M${row}*N${row}`, item.amount_usd);
-        if (key === 'electronic' && item.pricing_group === 'special') specialCells.push(`PCE!Q${row}`);
+        if (key === 'electronic' && item.pricing_group === 'special') {
+          specialCells.push(`PCE!Q${row}`);
+          // Keep the already marked portion linked to the editable PCE row.
+          const items = item.source_items || [item];
+          const summaries = items.filter(part => part.pcba_summary_applied);
+          if (summaries.length === items.length) summaryCells.push(`PCE!Q${row}`);
+          else if (summaries.length) {
+            const terms = summaries.map(part => `${part.pcba_summary_hkd}/0.98/7.8`);
+            summaryCells.push(`PCE!M${row}*(${terms.join('+')})`);
+          }
+        }
       }
     });
     formula(pce, `Q${block.total}`, `SUM(Q${block.start}:Q${block.end})`, blocks[key].total_usd);
@@ -306,7 +318,7 @@ async function buildJazWorkbook(model, options = {}) {
     const summaryPcba = blocks.electronic.rows.filter(item => item.pcba_summary_applied);
     const summaryPcbaUsd = summaryPcba.reduce((sum, item) => sum + item.amount_usd, 0);
     text(parameters, 'A20', '已含源电子加价的PCBA USD');
-    formula(parameters, 'B20', summaryPcba.map(item => `${item.pcba_summary_hkd}/0.98/7.8`).join('+') || '0', summaryPcbaUsd);
+    formula(parameters, 'B20', summaryCells.join('+') || '0', summaryPcbaUsd);
     const markedHkd = (calculated.totals.main_hkd + pricing.surcharge_hkd) * pricing.main_multiplier
       + (calculated.totals.special_usd - summaryPcbaUsd) * fx * pricing.electronic_multiplier + summaryPcbaUsd * fx;
     text(parameters, 'A16', '分别加价后 HKD'); formula(parameters, 'B16', 'B15*B5+(B13-B20)*B2*B6+B20*B2', markedHkd);

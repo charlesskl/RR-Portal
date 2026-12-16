@@ -2,16 +2,24 @@
 
 // Packaging descriptions use the whole name area; quantities and prices remain
 // in their existing columns. Never merge a populated non-description cell.
+function checkPackagingArea(sheet) {
+  for (let row = 82; row <= 90; row++) {
+    for (let col = 2; col <= 11; col++) {
+      const cell = sheet.getCell(row, col);
+      if (cell.master.address !== 'A' + row && cell.value != null) {
+        throw Object.assign(new Error('JAZ包装名称区包含额外数据，无法整理单元格'), { status: 400 });
+      }
+    }
+  }
+}
 function formatJazPackaging(sheet) {
+  checkPackagingArea(sheet);
   const names = [];
   for (const range of [...sheet.model.merges]) {
     if (/^A(8[2-9]|90):[A-K]\1$/.test(range)) names.push(range);
   }
   for (const range of names) sheet.unMergeCells(range);
   for (let row = 82; row <= 90; row++) {
-    for (let col = 2; col <= 11; col++) {
-      if (sheet.getCell(row, col).value != null) throw Object.assign(new Error('JAZ包装名称区包含额外数据，无法整理单元格'), { status: 400 });
-    }
     const cell = sheet.getCell(row, 1);
     const value = cell.value;
     sheet.mergeCells(`A${row}:K${row}`);
@@ -34,4 +42,4 @@ function formatJazPackaging(sheet) {
   }
 }
 
-module.exports = { formatJazPackaging };
+module.exports = { checkPackagingArea, formatJazPackaging };

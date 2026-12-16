@@ -3,6 +3,7 @@
 const { bilingualText, englishText } = require('./jaz-translation');
 const { electronicDisplayRows, fabricMetadata, laborTemplateRow } = require('./jaz-template-format');
 const { isProductionFixture } = require('./jaz-labor');
+const { formatJazPackaging } = require('./jaz-packaging-format');
 
 function columnNumber(letters) { return [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0); }
 function writeText(sheet, address, value) {
@@ -49,6 +50,7 @@ function applyJazBilingual(workbook, model, calculated, toolPlan) {
       } else if (block !== 'fabric') writeText(pce, `L${row}`, both(item.material || item.method));
     });
   }
+  formatJazPackaging(pce);
   const otherLabor = calculated.blocks.labor.rows.filter(row => !row.derived && !row.excluded_from_quote && !isProductionFixture(row.description) && laborTemplateRow(row.description) === 118);
   if (otherLabor.length) writeText(pce, 'C118', otherLabor.map(item => both(item.description)).join('\n'));
   for (const [field, pceCell, vqCell] of [['product_description', 'C5', 'B7'], ['product_type', 'G5', 'B13'], ['packaging_method', 'G7', 'B20'], ['main_materials', null, 'B17']]) {

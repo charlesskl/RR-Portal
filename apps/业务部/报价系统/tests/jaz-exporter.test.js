@@ -384,7 +384,9 @@ test('original template merges, cell styles, fixed operation labels and date dis
   const w=new ExcelJS.Workbook();await w.xlsx.load(await exportJazVersion(m));
   for(const name of ['VQF(CN)','PCE','tool plan']){
     const b=baseline.getWorksheet(name),s=w.getWorksheet(name);
-    assert.deepEqual([...s.model.merges].sort(),[...b.model.merges].sort());
+    const expected = [...b.model.merges].filter(range => name !== 'PCE' || !/^A(8[2-9]|90):[A-K]\1$/.test(range));
+    if (name === 'PCE') for (let row=82;row<=90;row++) expected.push(`A${row}:K${row}`);
+    assert.deepEqual([...s.model.merges].sort(), expected.sort());
     assert.deepEqual(s.pageSetup,b.pageSetup);
   }
   const p=w.getWorksheet('PCE'),b=baseline.getWorksheet('PCE');

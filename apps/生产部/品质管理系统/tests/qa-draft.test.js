@@ -13,7 +13,7 @@ function harness(){
  const window={__QC_AUTH:auth,addEventListener(){},__QC_REQUEST:async(_url,options)=>new Promise(resolve=>requests.push({body:JSON.parse(options.body),resolve}))};
  const c=vm.createContext({window,URL,AbortController,location:{href:'http://127.0.0.1/'},document:{currentScript:null,getElementById:el,querySelectorAll:()=>[]},localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},todayStr:()=>day,getCompany:()=>auth.company,canView:()=>true,effPerms:()=>({records:{e:1}}),QC_COMPANIES:[{id:auth.company}],setTimeout:fn=>{timers.set(++seq,fn);return seq},clearTimeout:id=>timers.delete(id),console});
  let src=fs.readFileSync(path.join(__dirname,'../qa-application.js'),'utf8');
- src=src.replace(/\}\)\(\);\s*$/, 'window.fixture={set:c=>session=c,changedApplication,saveApplication,flushApplication,closingWrites,draftKey,applyValues,formValues,sameEditableValues,applicationSelection,fitDescription,singleNameInDescription,fillDescriptionRows,sourceDefaults};})();');vm.runInContext(src,c);
+ src=src.replace(/\}\)\(\);\s*$/, 'window.fixture={set:c=>session=c,loadApplication,changedApplication,saveApplication,flushApplication,closingWrites,draftKey,applyValues,formValues,sameEditableValues,applicationSelection,fitDescription,singleNameInDescription,fillDescriptionRows,sourceDefaults};})();');vm.runInContext(src,c);
  const context={auth,user:auth.user,username:'fixture',company:auth.company,csrfToken:'synthetic',editable:true,loaded:true,loading:false,version:1,record:{id:1},generationDate:day,savedJSON:JSON.stringify(data)};
  window.fixture.set(context);
  return {context,storage,timers,requests,window,document:c.document,el,setDay:v=>day=v,fixture:window.fixture,change:v=>{el('qa_sampleQty').value=v;window.fixture.changedApplication()},ack:async(i=0)=>{const q=requests[i];q.resolve({ok:true,json:async()=>({ok:true,application:{recordId:1,version:i+2,data:q.body.data,updatedAt:'2026-11-18T00:00:00Z',updatedBy:'fixture'}})});await new Promise(resolve=>setImmediate(resolve))}};
@@ -42,6 +42,77 @@ test('loading a saved application preserves its chosen date and applicant',()=>{
  const fields=h.fixture.formValues();
  assert.equal(fields.requester,'张三');assert.equal(fields.receivedDate,'2026-10-30');
  assert.equal(fields.sampleQty,'8 PCS');assert.equal(fields.description,'已填写的样板描述');
+});
+test('single and merged applications start with an empty report number',()=>{
+ const h=harness(),records=[{id:1,productNo:'P-1',productName:'样板A'},{id:2,productNo:'P-1',productName:'样板B'}];
+ assert.equal(h.fixture.applicationSelection(1,records,'2026-12-16').defaults.reportNo,'');
+ const merged=h.fixture.applicationSelection([1,2],records,'2026-12-16');
+ assert.equal(merged.defaults.reportNo,'');assert.equal(merged.record.id,'group:1,2');
+});
+test('legacy automatic report numbers are blanked without losing saved sample details or inventing a draft conflict',()=>{
+ for(const combined of [false,true]){
+  const h=harness();if(combined){h.context.record={id:'group:1,2'};h.context.recordIds=[1,2];}
+  const saved={...h.fixture.formValues(),reportNo:combined?'QA-20261209-M'+Date.parse('2026-12-09T03:00:00Z'):'QA-20261209-1',requester:'王雨',sampleQty:'12PCS',receivedDate:'2026-12-09',description:'1. 已保存的样板描述'};
+  h.fixture.applyValues(saved);const actual=h.fixture.formValues();
+  assert.equal(actual.reportNo,'');assert.equal(actual.requester,'王雨');assert.equal(actual.sampleQty,'12PCS');assert.equal(actual.receivedDate,'2026-12-09');assert.equal(actual.description,saved.description);
+  assert.equal(h.fixture.sameEditableValues(saved,actual),true);assert.notEqual(saved.reportNo,'');
+ }
+});
+test('manually assigned report numbers remain optional and editable',()=>{
+ const h=harness(),saved={...h.fixture.formValues(),reportNo:'LAB-2026-019'};
+ h.fixture.applyValues(saved);assert.equal(h.fixture.formValues().reportNo,'LAB-2026-019');
+ h.el('qa_reportNo').value='LAB-2026-020';assert.equal(h.fixture.sameEditableValues(saved,h.fixture.formValues()),false);
+ h.el('qa_reportNo').value='';assert.equal(h.fixture.formValues().reportNo,'');
+});
+test('a merged lab number is preserved unless its suffix really represents the automatic timestamp',()=>{
+ const h=harness(); h.context.recordIds=[1,2];h.context.record={id:'group:1,2'};
+ for(const reportNo of ['QA-20261209-M12','QA-20261209-M0000000000001','QA-20261209-M1790000000000']){
+  const saved={...h.fixture.formValues(),reportNo};
+  h.fixture.applyValues(saved);
+  assert.equal(h.fixture.formValues().reportNo,reportNo);
+  assert.equal(h.fixture.sameEditableValues(saved,{...saved,reportNo:''}),false);
+ }
+});
+test('single report numbers require a valid legacy date and the matching record id',()=>{
+ const h=harness();
+ for(const reportNo of ['QA-20261209-10','QA-20260230-1','QA-20261209-M1','QA-20261209-1A']){
+  h.fixture.applyValues({reportNo});
+  assert.equal(h.fixture.formValues().reportNo,reportNo);
+ }
+});
+test('view, export flush and close do not rewrite a saved application just to hide a legacy number',async()=>{
+ for(const combined of [false,true]){
+  const h=harness(),c=h.context;
+  if(combined){c.recordIds=[1,2];c.record={id:'group:1,2'};}
+  const saved={...h.fixture.formValues(),reportNo:combined?'QA-20261209-M'+Date.parse('2026-12-09T03:00:00Z'):'QA-20261209-1'};
+  c.defaults=h.fixture.formValues();
+  let writes=0;
+  h.window.__QC_REQUEST=async(_,options)=>{
+   if(options.method!=='GET')writes++;
+   return {ok:true,json:async()=>({ok:true,application:{recordId:c.record.id,version:2,data:saved,updatedBy:'fixture',updatedAt:'2026-12-09T03:00:00Z'}})};
+  };
+  await h.fixture.loadApplication(c);
+  assert.equal(c.loaded,true);assert.equal(h.fixture.formValues().reportNo,'');
+  assert.equal(c.dirty,false);assert.equal(h.timers.size,0);assert.equal(h.storage.size,0);
+  assert.equal(await h.fixture.flushApplication(c),true);
+  h.window.closeQAApplication();assert.equal(writes,0);assert.notEqual(saved.reportNo,'');
+ }
+});
+test('a real edit after hiding the old report number still saves and conflicts are not discarded',async()=>{
+ const h=harness(),c=h.context;
+ c.defaults=h.fixture.formValues();
+ const data={...c.defaults,reportNo:'QA-20261209-1'};
+ const post=h.window.__QC_REQUEST;
+ h.window.__QC_REQUEST=async()=>({ok:true,json:async()=>({ok:true,application:{recordId:1,version:3,data,updatedBy:'fixture',updatedAt:'2026-12-09T03:00:00Z'}})});
+ await h.fixture.loadApplication(c);
+ assert.equal(c.dirty,false);
+ h.window.__QC_REQUEST=post;
+ h.el('qa_reportNo').value='LAB-991';h.fixture.changedApplication();
+ const operation=h.fixture.saveApplication(c);
+ assert.equal(h.requests[0].body.baseVersion,3);assert.equal(h.requests[0].body.data.reportNo,'LAB-991');
+ h.requests[0].resolve({ok:false,status:409,json:async()=>({ok:false,error:'conflict'})});
+ assert.equal(await operation,false);assert.equal(c.conflicted,true);
+ assert.equal(JSON.parse(h.storage.get(h.fixture.draftKey(c))).data.reportNo,'LAB-991');
 });
 test('date edits survive changes to other fields and a change of calendar day',()=>{
  const h=harness();h.el('qa_requester').value='实际申请人';h.el('qa_receivedDate').value='2026-11-03';h.setDay('2026-12-02');

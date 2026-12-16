@@ -441,3 +441,36 @@ test('saving translations must not migrate a legacy draft or rewrite its stored 
   delete next.translations;
   assert.deepEqual(next,legacy);
 });
+
+test('legacy final electronics export at confirmed prices, drafts require RMB before finalizing', async () => {
+  const {versionId:id} = importJazModel(db, {model:example(),sheetName:'Legacy'});
+  const url = '/api/versions/' + id;
+  const m = example();
+  m.blocks.electronic[0].description = 'LED customer-nominated supplier';
+  m.blocks.electronic[1].source = {cells:{marked_amount_hkd:'D70'}};
+  const original = JSON.stringify(m);
+  db.prepare('UPDATE QuoteParams SET jaz_json=? WHERE version_id=?').run(original,id);
+  db.prepare("UPDATE QuoteVersion SET status='final' WHERE id=?").run(id);
+  const readPrice = async () => (await json(url)).body.jazSummary.blocks.electronic.total_usd;
+  const exported = async () => {
+    const response = await fetch(base+'/api/export/'+id);
+    assert.equal(response.status,200);
+    const w = new (require('exceljs').Workbook)();
+    await w.xlsx.load(Buffer.from(await response.arrayBuffer()));
+    return w.getWorksheet('PCE').getCell('Q68').result;
+  };
+  assert.ok(Math.abs(await readPrice() - 6/.98/7.8)<1e-10);
+  assert.equal(await exported(),await readPrice());
+  assert.equal(db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(id).jaz_json,original);
+  assert.equal((await json(url,'PUT',{status:'draft'})).status,200);
+  assert.equal((await json(url,'PUT',{status:'final'})).status,400);
+  const draft = (await json(url)).body;
+  assert.equal(draft.status,'draft');
+  draft.jaz.blocks.electronic[0].nominated_unit_rmb = 3.5;
+  assert.equal((await json(url+'/jaz','PUT',{jaz_json:draft.jaz})).status,200);
+  const price = await readPrice();
+  assert.ok(Math.abs(price - (1+4*1.08/.98/7.8))<1e-10);
+  assert.equal((await json(url,'PUT',{status:'final'})).status,200);
+  assert.equal(await readPrice(),price);
+  assert.equal(await exported(),price);
+});

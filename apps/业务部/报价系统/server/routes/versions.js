@@ -132,12 +132,30 @@ router.put('/:id', (req, res) => {
 
     sets.push("updated_at = datetime('now')");
     vals.push(req.params.id);
-    db.prepare(`UPDATE QuoteVersion SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+    const update = db.prepare(`UPDATE QuoteVersion SET ${sets.join(', ')} WHERE id = ?`);
+    if (version.format_type === 'jaz' && req.body.status === 'final' && version.status !== 'final') {
+      db.transaction(() => {
+        const model = loadJazModel(db, version.id);
+        if (model.pricing.pcba_cost_basis || model.pricing.nominated_electronic_basis) {
+          // A legacy draft may first be upgraded by opening it. Freeze the
+          // displayed electronics only on explicit confirmation, never on GET.
+          calculateJazModel(model);
+          const saved = db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id=?').get(version.id);
+          const raw = JSON.parse(saved.jaz_json);
+          raw.blocks.electronic = model.blocks.electronic;
+          for (const key of ['pcba_cost_basis', 'nominated_electronic_basis']) {
+            if (model.pricing[key]) raw.pricing[key] = model.pricing[key];
+          }
+          db.prepare('UPDATE QuoteParams SET jaz_json=? WHERE version_id=?').run(JSON.stringify(raw), version.id);
+        }
+        update.run(...vals);
+      })();
+    } else update.run(...vals);
 
     const updated = getVersion(db, req.params.id);
     res.json(updated);
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 

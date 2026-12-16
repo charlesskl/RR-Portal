@@ -114,3 +114,26 @@ test('reject translations that move specifications between components even if th
   const translateBatch=async texts=>texts.map(s=>translations[s]||'Top 3MM 6MM/Bottom');
   await assert.rejects(translateJazModel(model,{translateBatch}),e=>e.code==='JAZ_TRANSLATION' && /规格/.test(e.message));
 });
+
+test('packaging names stay on one line in a full-width grid without changing fees',async()=>{
+  const m=example();m.blocks.packaging=Array.from({length:9},(_,i)=>({description:'包装'+i,quantity:i+1,unit_price_hkd:i+.2}));
+  m.translations=Object.fromEntries(m.blocks.packaging.map((r,i)=>[r.description,'Packaging '+i]));
+  const wb=new ExcelJS.Workbook();await wb.xlsx.load(await exportJazVersion(m));const p=wb.getWorksheet('PCE');
+  const saved=numericSnapshot(wb),price=p.getCell('Q131').result;
+  for(let row=82;row<=90;row++){
+    assert.equal(p.getCell('A'+row).value,`包装${row-82} / Packaging ${row-82}`);
+    assert.equal(p.getCell('K'+row).master.address,'A'+row);
+    assert.notEqual(p.getCell('A'+row).alignment.wrapText,true);
+    assert.doesNotMatch(p.getCell('A'+row).value, /[\r\n]/);
+    assert.equal(p.getRow(row).height,20);
+    assert.equal(p.getCell('L'+row).border.left.color.argb,'FFB8C4D0');
+    assert.equal(p.getCell('Q'+row).border.right.color.argb,'FF64748B');
+    assert.equal(p.getCell('M'+row).value,row-81);
+    assert.equal(p.getCell('Q'+row).formula,`M${row}*N${row}`);
+  }
+  const {formatJazPackaging}=require('../server/services/jaz-packaging-format');formatJazPackaging(p);
+  assert.deepEqual(numericSnapshot(wb),saved);assert.equal(p.getCell('Q131').result,price);
+  const foreign=wb.addWorksheet('Unexpected content');foreign.getCell('B82').value='must retain';
+  assert.throws(()=>formatJazPackaging(foreign),/额外数据/);
+  assert.equal(foreign.getCell('B82').value,'must retain');
+});

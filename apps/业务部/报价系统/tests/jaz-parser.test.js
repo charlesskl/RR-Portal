@@ -184,3 +184,32 @@ test('reused spray labels require proven cost links and a reconciled operation t
   s.getCell('E37').value={formula:'Q60*0.3',result:1.332};
   assert.equal(readDecorationOperations(s,'ITEM-CURRENT',[...rows,{quantity:1,unit_price_hkd:1}]),null,'untraced costs must not be ignored');
 });
+
+
+test('semantic electronic summary is located by label and exported using its marked amount',async()=>{
+  const {w,s}=await semanticFixture(2);const summary=24.62,marked=s.getCell('D66').result;
+  s.getCell('C67').value='电子不含税（电子部10%,车间8%）';s.getCell('D67').value=summary;
+  const usd=(marked+summary)/.98/7.8;
+  s.getCell('D74').value={formula:'D66+D67',result:marked+summary};
+  s.getCell('D69').value={formula:'D74/D68',result:(marked+summary)/.98};
+  s.getCell('D70').value={formula:'D69/7.8',result:usd};s.getCell('D72').value={formula:'D70+D71',result:usd+.1};
+  const parsed=await parseJazWorkbook(Buffer.from(await w.xlsx.writeBuffer()));
+  const row=parsed.model.blocks.electronic.find(r=>r.source?.cells?.marked_amount_hkd);
+  assert.equal(row.source.cells.marked_amount_hkd,'D67');assert.equal(row.source.marked_amount_hkd,24.62);
+  const {withJazTemplateFormulas}=require('../server/services/jaz-model');
+  const calculated=calculateJazModel(withJazTemplateFormulas(parsed.model));
+  assert.equal(calculated.blocks.electronic.rows[0].description,'PCBA（含IC）');
+  assert.ok(Math.abs(calculated.blocks.electronic.rows[0].amount_usd-24.62/.98/7.8)<1e-12);
+});
+
+
+test('semantic nominated supplier uses its original unit price at a variable fee row',async()=>{
+  const {w,s}=await semanticFixture(2);const amount=10.8/.84*2,main=s.getCell('D60').value-2+amount,marked=(main+.2+.5+.3)*1.1;
+  s.getCell('A43').value='电子';s.getCell('B43').value='LED灯板(客指定供应商）';s.getCell('C43').value=2;
+  s.getCell('D43').value={formula:'10.8/C9*C43',result:amount};s.getCell('D60').value=main;
+  for(const [a,f,v] of [['D66','D64*D65',marked],['D67','D66',marked],['D69','D67/D68',marked/.98],['D70','D69/7.8',marked/.98/7.8],['D72','D70+D71',marked/.98/7.8+.1]])s.getCell(a).value={formula:f,result:v};
+  const parsed=await parseJazWorkbook(Buffer.from(await w.xlsx.writeBuffer()));
+  assert.equal(parsed.model.blocks.electronic[0].source.nominated_unit_rmb,10.8);
+  const {withJazTemplateFormulas}=require('../server/services/jaz-model');
+  assert.ok(Math.abs(calculateJazModel(withJazTemplateFormulas(parsed.model)).blocks.electronic.total_usd-10.8*2/7)<1e-12);
+});

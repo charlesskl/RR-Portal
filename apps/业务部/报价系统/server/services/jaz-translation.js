@@ -7,6 +7,7 @@ const han = /\p{Script=Han}/u;
 const keyOf = value => String(value ?? '').normalize('NFKC').trim();
 // Stable manufacturing terms work without an external translation request.
 const GLOSSARY = Object.freeze({
+  'PCBA(含IC)': 'PCBA (including IC)',
   '短耳前/后': 'Short ear front/back', '长耳前壳': 'Long ear front shell', '长耳后壳': 'Long ear rear shell',
   '头顶壳': 'Top head shell', '触须': 'Antennae', '前壳': 'Front shell', '后壳': 'Rear shell',
   '上颚牙齿': 'Upper jaw teeth', '头盔前内件': 'Helmet front insert', '头盔左&右内件': 'Helmet left & right inserts',

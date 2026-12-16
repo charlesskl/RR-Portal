@@ -8,19 +8,20 @@ function isJazClient(client) {
   return /^(jaz|jazware|jazwares)$/i.test(String(client || '').trim());
 }
 
-function parseJazJson(value) {
+function parseJazJson(value, options) {
   let model = value;
   if (typeof value === 'string') {
     try { model = JSON.parse(value); } catch (_) { throw badRequest('JAZ 报价资料不是有效 JSON'); }
   }
-  try { return withJazCustomerPricing(model); }
+  try { return withJazCustomerPricing(model, options); }
   catch (err) { throw badRequest(err.message); }
 }
 
 function loadJazModel(db, versionId) {
-  const params = db.prepare('SELECT jaz_json FROM QuoteParams WHERE version_id = ?').get(versionId);
+  const params = db.prepare(`SELECT p.jaz_json, v.status FROM QuoteParams p
+    JOIN QuoteVersion v ON v.id=p.version_id WHERE p.version_id=?`).get(versionId);
   if (!params?.jaz_json) throw badRequest('该 JAZ 版本尚未填写报价资料');
-  return parseJazJson(params.jaz_json);
+  return parseJazJson(params.jaz_json, { preserveElectronicBasis: params.status === 'final' });
 }
 
 function createJazDraft(db, product) {

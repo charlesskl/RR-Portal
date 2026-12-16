@@ -70,6 +70,9 @@ test('JAZ preserves customer sheets and prices material and injection labor once
   assert.equal(JSON.stringify(model), original);
   assert.deepEqual(wb.worksheets.map(s => s.name), ['VQF(CN)', 'PCE', 'tool plan']);
   assert.equal(wb.model.media.length, 2);
+  assert.equal(pce.getCell('C9').value, 'Mold Identifier');
+  for (let row = 10; row <= 35; row++) assert.equal(pce.getCell(`C${row}`).value, null);
+  assert.equal(wb.getWorksheet('tool plan').getCell('B5').value, 'SYNTHETIC-M1');
   near(pce.getCell('Q10').result, 2 * 10 * 1.03 * 2.0439 / 1000);
   near(pce.getCell('J10').result, 1.08/.98/7.8);
   near(pce.getCell('Q104').result, 1.08/.98/7.8);
@@ -384,7 +387,9 @@ test('original template merges, cell styles, fixed operation labels and date dis
   const w=new ExcelJS.Workbook();await w.xlsx.load(await exportJazVersion(m));
   for(const name of ['VQF(CN)','PCE','tool plan']){
     const b=baseline.getWorksheet(name),s=w.getWorksheet(name);
-    assert.deepEqual([...s.model.merges].sort(),[...b.model.merges].sort());
+    const expected = [...b.model.merges].filter(range => name !== 'PCE' || !/^A(8[2-9]|90):[A-K]\1$/.test(range));
+    if (name === 'PCE') for (let row=82;row<=90;row++) expected.push(`A${row}:K${row}`);
+    assert.deepEqual([...s.model.merges].sort(), expected.sort());
     assert.deepEqual(s.pageSetup,b.pageSetup);
   }
   const p=w.getWorksheet('PCE'),b=baseline.getWorksheet('PCE');

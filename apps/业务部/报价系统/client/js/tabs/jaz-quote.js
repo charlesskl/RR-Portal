@@ -76,10 +76,12 @@ const tab_jaz_quote = (() => {
   }
 
   function rowHtml(key, row, index, excluded = false) {
-    const fields = key === 'plastic' ? plasticFields : ordinaryFields;
+    const pcba = key === 'electronic' && row.pcba_summary_hkd != null;
+    const nominated = key === 'electronic' && Object.hasOwn(row, 'nominated_unit_rmb');
+    const fields = key === 'plastic' ? plasticFields : nominated ? [ordinaryFields[0], ordinaryFields[1], ['nominated_unit_rmb', '原始单价 RMB', 'number']] : pcba ? [ordinaryFields[0], ordinaryFields[1], ['pcba_summary_hkd', 'PCBA电子汇总金额 HKD', 'number']] : ordinaryFields;
     const scope = `data-block="${key}" data-row="${index}"`;
-    return `<tr>${fields.map(field => `<td style="min-width:${field[0] === 'description' ? 190 : 105}px">${input(field, row[field[0]], scope)}${excluded && field[0] === 'description' ? '<span style="display:block;margin-top:4px;color:#64748b">不计入报客价（保留原始费用）</span>' : ''}</td>`).join('')}
-      ${key === 'electronic' ? `<td style="min-width:160px"><select class="form-input" aria-label="电子价格口径" ${scope} data-field="pricing_group" data-kind="text">
+    return `<tr>${fields.map(field => `<td style="min-width:${field[0] === 'description' ? 190 : 105}px">${nominated && field[0] === 'nominated_unit_rmb' ? '<span>RMB</span>' : pcba && field[0] === 'pcba_summary_hkd' ? '<span>HKD</span>' : ''}${input(field, row[field[0]], scope + (pcba && ['description','quantity'].includes(field[0]) ? ' readonly' : ''))}${excluded && field[0] === 'description' ? '<span style="display:block;margin-top:4px;color:#64748b">不计入报客价（保留原始费用）</span>' : ''}</td>`).join('')}
+      ${key === 'electronic' && nominated ? `<td><label>人民币 / USD</label>${input(['nominated_fx_rmb_per_usd', '客指定供应商人民币兑美元', 'number'], row.nominated_fx_rmb_per_usd, scope)}</td>` : key === 'electronic' && pcba ? '<td>电子汇总金额 ÷ 0.98 ÷ 7.8</td>' : key === 'electronic' ? `<td style="min-width:160px"><select class="form-input" aria-label="电子价格口径" ${scope} data-field="pricing_group" data-kind="text">
         <option value="main" ${row.pricing_group !== 'special' ? 'selected' : ''}>主体报价倍率</option>
         <option value="special" ${row.pricing_group === 'special' ? 'selected' : ''}>电子独立倍率</option>
       </select></td>` : ''}
@@ -89,19 +91,21 @@ const tab_jaz_quote = (() => {
   function blockHtml(ctx, key, title) {
     const fields = key === 'plastic' ? plasticFields : ordinaryFields, rows = ctx.model.blocks[key];
     const total = ctx.summary?.blocks?.[key];
-    const totalText = ctx.dirty ? '待保存重算' : `HKD ${numberText(total?.total_hkd)} / USD ${numberText(total?.total_usd)}`;
+    const hasRmb = key === 'electronic' && rows.some(row => Object.hasOwn(row, 'nominated_unit_rmb'));
+    const totalText = ctx.dirty ? '待保存重算' : hasRmb ? `USD ${numberText(total?.total_usd)}` : `HKD ${numberText(total?.total_hkd)} / USD ${numberText(total?.total_usd)}`;
     return `<section style="margin-top:24px" aria-label="${title}">
       <div class="toolbar"><span class="toolbar-title">${title}</span><span class="toolbar-spacer"></span>
         <span class="toolbar-stats" data-jaz-total>${totalText}</span><button type="button" class="btn btn-outline" data-add="${key}">+ 新增明细</button></div>
       ${key === 'plastic' ? `<p style="font-size:12px;color:#64748b">${ctx.model.pricing.machine_cost_basis === 'template_hourly' ? 'JAZ样板机工＝小时费率×周期秒÷3600÷模数；已知机型采用共用基数费率，原明细机工不参与计算。' : '机工按注塑机工倍率归入人工，塑胶小计仅含材料。'}</p>` : ''}
       ${key === 'plastic' ? '<p style="font-size:12px;color:#64748b">报客料价按材料名称匹配JAZ共用基数C列常用价（USD/kg），保存后自动匹配并重算。未收录材料按原明细港币料价÷0.98÷7.8折算，可填写确认后的USD/kg料价；已是美元的料价直接使用。</p>' : ''}
       ${key === 'plastic' ? '<p style="font-size:12px;color:#64748b">周期（秒）＝60×60×22÷本行目标数×1.05；修改目标数后自动计算，保留完整精度。</p>' : ''}
-      ${['purchased', 'electronic', 'fabric', 'packaging'].includes(key) ? '<p style="font-size:12px;color:#64748b">物料总费用美元＝用量×单价港币÷0.98÷7.8。</p>' : ''}
+      ${['purchased', 'fabric', 'packaging'].includes(key) ? '<p style="font-size:12px;color:#64748b">物料总费用美元＝用量×单价港币÷0.98÷7.8。</p>' : ''}
+      ${key === 'electronic' ? '<p style="font-size:12px;color:#64748b">客指定供应商按人民币单价 × 用量 ÷ 对应汇率计算美元。普通电子件按港币单价 × 用量 ÷ 0.98 ÷ 7.8，PCBA 按电子汇总金额 ÷ 0.98 ÷ 7.8。切换币种后请重新确认单价。</p>' : ''}
       ${['transport', 'labor'].includes(key) ? '<p style="font-size:12px;color:#64748b">人工及运输费用美元＝用量×单价港币÷0.98÷7.8；注塑机工若采用美元小时费率，直接按机工公式计算。</p>' : ''}
       ${key === 'labor' ? '<p style="font-size:12px;color:#64748b">装工与拆查货统一计入 Assemble &amp; Packaging Labor；生产夹具不计入人工合计和报客价，原始费用保留。</p>' : ''}
       ${key === 'decoration' ? `<div style="display:flex;flex-wrap:wrap;gap:8px 20px;margin-top:12px">${decorationFields.map(field => fieldGroup(field, ctx.model.decoration_operations || {}, 'decoration_operations')).join('')}</div>
         <p data-jaz-decoration-count>${decorationCountText(ctx.model)}</p><p style="font-size:12px;color:#64748b">各货号按自己的夹、印、抹油、边、散枪次数自动合计。喷油总费用美元＝本货号喷油总费用港币÷0.98÷7.8；单次美元费用＝喷油总费用美元÷总次数。未读取到次数时须补齐后导出。</p>` : ''}
-      <div class="data-table-wrap"><table class="data-table"><thead><tr>${fields.map(field => `<th>${escape(field[1])}</th>`).join('')}
+      <div class="data-table-wrap"><table class="data-table"><thead><tr>${fields.map(field => `<th>${escape(key === 'electronic' && field[0] === 'unit_price_hkd' ? '原币单价 / 金额' : field[1])}</th>`).join('')}
         ${key === 'electronic' ? '<th>价格口径</th>' : ''}<th>操作</th></tr></thead><tbody>
         ${rows.length ? rows.map((row, index) => rowHtml(key, row, index, key === 'labor' && !!ctx.summary?.blocks?.labor?.rows?.[index]?.excluded_from_quote)).join('') : `<tr><td colspan="${fields.length + (key === 'electronic' ? 2 : 1)}">暂无明细</td></tr>`}
       </tbody></table></div></section>`;
@@ -199,7 +203,13 @@ const tab_jaz_quote = (() => {
       catch (error) { showToast('保存失败: ' + error.message, 'error'); }
     });
     form.addEventListener('input', event => update(ctx, event.target));
-    form.addEventListener('change', event => update(ctx, event.target));
+    form.addEventListener('change', event => {
+      const field = event.target;
+      update(ctx, field);
+      if (!ctx.pending && field.dataset.block === 'electronic' && field.dataset.field === 'description') {
+        updateElectronicFields(ctx, field);
+      }
+    });
     form.addEventListener('click', event => {
       const button = event.target.closest('button[data-add], button[data-remove]');
       if (!button || ctx.pending) return;
@@ -210,6 +220,33 @@ const tab_jaz_quote = (() => {
       } else ctx.model.blocks[key].splice(Number(button.dataset.row), 1);
       ctx.dirty = true; ctx.summary = null; paint(ctx);
     });
+  }
+
+  function updateElectronicFields(ctx, field) {
+    const index = Number(field.dataset.row);
+    const row = ctx.model.blocks.electronic[index];
+    if (!row || row.pcba_summary_hkd != null) return;
+    const nominated = isJazNominatedElectronic(row);
+    if (nominated === Object.hasOwn(row, 'nominated_unit_rmb')) return;
+    // Never reinterpret a price entered in the previous currency.
+    row.unit_price_hkd = null;
+    row.pricing_group = 'main';
+    if (nominated) {
+      row.nominated_unit_rmb = null;
+      row.nominated_fx_rmb_per_usd = 7;
+    } else {
+      delete row.nominated_unit_rmb;
+      delete row.nominated_fx_rmb_per_usd;
+    }
+    const tr = field.closest('tr');
+    const body = document.createElement('tbody');
+    body.innerHTML = rowHtml('electronic', row, index);
+    const replacement = body.rows[0];
+    tr.cells[3].replaceWith(replacement.cells[3]);
+    tr.cells[2].replaceWith(replacement.cells[2]);
+    const price = tr.cells[2].querySelector('input');
+    price.required = true;
+    price.placeholder = nominated ? '请填人民币单价' : '请填港币单价';
   }
 
   function update(ctx, field) {

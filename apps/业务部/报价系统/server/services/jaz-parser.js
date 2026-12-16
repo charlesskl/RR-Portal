@@ -4,6 +4,7 @@ const ExcelJS = require('exceljs');
 const { parseSemanticJaz, CORE, findSemanticFields } = require('./jaz-semantic-parser');
 const { FIELDS, findHeaders, findSummaries, sourceView, cellValue } = require('./jaz-layout');
 const { createJazModel, validateJazModel, calculateJazModel, withJazTemplateFormulas } = require('./jaz-model');
+const { captureNominatedPrice } = require('./jaz-nominated-electronic');
 const { readDecorationOperations, decorationOperationCount } = require('./jaz-decoration');
 
 function fail(message) {
@@ -76,12 +77,15 @@ async function parseLegacyJazWorkbook(buffer, options = {}) {
   const fxMatch = formula(ws, 'D74').replace(/\s/g, '').match(/^D73\/([0-9]+(?:\.[0-9]+)?)$/i);
   const injectionMatch = formula(ws, 'K38').replace(/\s/g, '').match(/^SUM\(K13:K37\)\*([0-9]+(?:\.[0-9]+)?)$/i);
   const electronicMatch = formula(ws, 'D70').replace(/\s/g, '').match(/\*([0-9]+(?:\.[0-9]+)?)$/);
-  if (!fxMatch || !injectionMatch || !electronicMatch) throw fail('不能明确识别汇率、机工汇总系数或PCBA独立加价系数；拒绝猜测');
+  const summaryCell = ws.getCell('D70');
+  const pcbaSummary = number(ws, 'D70', { optional: summaryCell.value == null || summaryCell.value === '' });
+  if (pcbaSummary != null && electronicMatch && !(Number(electronicMatch[1]) > 0)) throw fail('独立电子加价倍率无效');
+  if (!fxMatch || !injectionMatch) throw fail('不能明确识别汇率或机工汇总系数；拒绝猜测');
   p.fx_hkd_per_usd = Number(fxMatch[1]);
   p.fx_rmb_per_hkd = number(ws, 'C9');
   p.injection_factor = Number(injectionMatch[1]);
   p.main_multiplier = number(ws, 'D68');
-  p.electronic_multiplier = Number(electronicMatch[1]);
+  p.electronic_multiplier = electronicMatch ? Number(electronicMatch[1]) : 1;
   p.divisor = number(ws, 'D72');
   p.surcharge_hkd = number(ws, 'D62');
   p.mold_amortization_usd = number(ws, 'D75');
@@ -172,7 +176,17 @@ async function parseLegacyJazWorkbook(buffer, options = {}) {
   for (const row of [45, 46]) add('decoration', row);
   for (const row of [47, 50, 51]) add('purchased', row, { physicalQuantity: true });
   add('electronic', 49, { physicalQuantity: true });
-  model.blocks.electronic.push({ description: 'PCBA (separate markup)', quantity: 1, unit_price_hkd: number(ws, 'D70') / p.electronic_multiplier, pricing_group: 'special', source: { sheet: ws.name, cells: { marked_amount_hkd: 'D70' }, formula: sourceFormula(ws, 'D70'), note: 'D70已经包含独立加价，此处先还原原始成本；LED仍属于主体加价' } });
+  for (const electronic of model.blocks.electronic) {
+    // The operator can relocate just the electronic line. Match its actual
+    // quantity and adjacent USD formula, including shared Excel formulas.
+    const amount = ws.getCell('D49');
+    captureNominatedPrice(electronic, {
+      amountFormula: amount.formula, quantityCell: ws.getCell('C49').address,
+      rmbRateCell: ws.getCell('C9').address, rmbPerHkd: p.fx_rmb_per_hkd,
+      usdFormula: sourceWorksheet.getCell(amount.row, amount.col + 1).formula,
+    });
+  }
+  if (pcbaSummary != null) model.blocks.electronic.push({ description: 'PCBA (separate markup)', quantity: 1, unit_price_hkd: pcbaSummary / p.electronic_multiplier, pricing_group: 'special', source: { sheet: ws.name, marked_amount_hkd: pcbaSummary, cells: { marked_amount_hkd: 'D70' }, formula: sourceFormula(ws, 'D70'), note: 'D70已经包含独立加价，此处先还原原始成本；LED仍属于主体加价' } });
   for (const row of [48, 52, 53, 54, 55, 56, 57, 58, 60]) add('packaging', row, { physicalQuantity: row !== 60 });
   for (const row of [43, 44, 59]) add('labor', row);
   add('transport', 65);

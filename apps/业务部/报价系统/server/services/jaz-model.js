@@ -4,10 +4,12 @@
 // costs; neither the SPIN parser nor the legacy calculator is used here.
 const JAZ_BLOCKS = Object.freeze(['plastic', 'decoration', 'purchased', 'electronic', 'fabric', 'packaging', 'transport', 'labor']);
 const PRICE_FIELDS = ['fx_hkd_per_usd', 'fx_rmb_per_hkd', 'injection_factor', 'main_multiplier', 'electronic_multiplier', 'divisor', 'surcharge_hkd', 'mold_amortization_usd', 'template_markup_pct'];
-const ROW_NUMBERS = ['quantity', 'unit_price_hkd', 'weight_g', 'loss_factor', 'material_hkd_per_g', 'material_usd_per_kg', 'machine_hkd', 'cavity_count', 'sets_per_toy', 'target_qty', 'cycle_time_sec', 'mold_cost_rmb', 'machine_hourly_usd'];
+const ROW_NUMBERS = ['nominated_unit_rmb', 'nominated_fx_rmb_per_usd', 'pcba_summary_hkd', 'quantity', 'unit_price_hkd', 'weight_g', 'loss_factor', 'material_hkd_per_g', 'material_usd_per_kg', 'machine_hkd', 'cavity_count', 'sets_per_toy', 'target_qty', 'cycle_time_sec', 'mold_cost_rmb', 'machine_hourly_usd'];
 const { findJazMachineBasis } = require('./jaz-machine-basis');
 const { OPERATION_KEYS } = require('./jaz-decoration');
 const { costUsd } = require('./jaz-currency');
+const { sourcePcba, applyPcbaSummary } = require('./jaz-pcba');
+const { nominatedElectronic, applyNominatedElectronics } = require('./jaz-nominated-electronic');
 const { isProductionFixture } = require('./jaz-labor');
 const { materialRate, applyJazMaterialBasis } = require('./jaz-material-basis');
 
@@ -19,12 +21,14 @@ function withJazDecorationConversion(input) {
   return model;
 }
 
-function withJazCustomerPricing(input) {
+function withJazCustomerPricing(input, { preserveElectronicBasis = false } = {}) {
   const model = withJazDecorationConversion(input);
   model.pricing.material_conversion = 'divide_098_78';
   model.pricing.service_conversion = 'divide_098_78';
   model.pricing.labor_cost_basis = 'exclude_production_fixture';
-  return applyTargetCycles(applyJazMaterialBasis(model));
+  applyTargetCycles(applyJazMaterialBasis(model));
+  // Final versions retain the electronic rules stored when they were confirmed.
+  return preserveElectronicBasis ? model : applyNominatedElectronics(applyPcbaSummary(model));
 }
 
 function targetCycleSeconds(targetQty) {
@@ -141,6 +145,8 @@ function validateJazModel(input, { complete = false } = {}) {
   if (pricing.material_conversion != null && pricing.material_conversion !== 'divide_098_78') throw invalid('物料换算口径无效');
   if (pricing.service_conversion != null && pricing.service_conversion !== 'divide_098_78') throw invalid('人工及运输换算口径无效');
   if (pricing.labor_cost_basis != null && pricing.labor_cost_basis !== 'exclude_production_fixture') throw invalid('人工费用口径无效');
+  if (pricing.nominated_electronic_basis != null && pricing.nominated_electronic_basis !== 'original_rmb') throw invalid('客指定供应商电子件口径无效');
+  if (pricing.pcba_cost_basis != null && pricing.pcba_cost_basis !== 'marked_summary') throw invalid('PCBA 汇总金额口径无效');
   if (pricing.material_price_basis != null && pricing.material_price_basis !== 'jaz_common_2024_c') throw invalid('材料料价口径无效');
   if (pricing.cycle_time_basis != null && pricing.cycle_time_basis !== 'target_qty_22h_105') throw invalid('周期计算口径无效');
   if (pricing.machine_cost_basis != null && !['source', 'template_hourly'].includes(pricing.machine_cost_basis)) throw invalid('机工计算口径无效');
@@ -165,6 +171,7 @@ function validateJazModel(input, { complete = false } = {}) {
       const path = `blocks.${key}[${index}]`;
       if (!object(row)) throw invalid(`${path} 必须为对象`);
       if (row.description != null && typeof row.description !== 'string') throw invalid(`${path}.description 必须为文本`);
+      if (row.pcba_summary_hkd != null && (key !== 'electronic' || !sourcePcba(row) || row.quantity !== 1)) throw invalid('PCBA 汇总金额只能用于用量为 1 的源电子汇总行');
       if (row.material_price_source != null && !['common_basis', 'manual', 'source'].includes(row.material_price_source)) throw invalid(`${path}.material_price_source 无效`);
       if (row.derived != null) throw invalid(`${path} 不可保存派生机工行；由plastic自动汇总`);
       if (row.pricing_group != null && !['main', 'special'].includes(row.pricing_group)) throw invalid(`${path}.pricing_group 无效`);
@@ -172,7 +179,12 @@ function validateJazModel(input, { complete = false } = {}) {
       for (const field of ROW_NUMBERS) number(row[field], `${path}.${field}`);
       if (complete) {
         if (!row.description?.trim()) throw invalid(`${path}.description 不能为空`);
-        const required = key === 'plastic' ? ['quantity', 'weight_g', 'loss_factor', ...(pricing.material_price_basis === 'jaz_common_2024_c' ? [] : ['material_hkd_per_g']), ...(pricing.machine_cost_basis === 'template_hourly' ? [] : ['machine_hkd'])] : ['quantity', 'unit_price_hkd'];
+        const nominated = key === 'electronic' && pricing.nominated_electronic_basis === 'original_rmb' && nominatedElectronic(row);
+        if (nominated) {
+          number(row.nominated_unit_rmb, `${path}.nominated_unit_rmb（客指定供应商原始人民币单价）`, true);
+          number(row.nominated_fx_rmb_per_usd, `${path}.nominated_fx_rmb_per_usd（人民币兑美元）`, true, true);
+        }
+        const required = key === 'plastic' ? ['quantity', 'weight_g', 'loss_factor', ...(pricing.material_price_basis === 'jaz_common_2024_c' ? [] : ['material_hkd_per_g']), ...(pricing.machine_cost_basis === 'template_hourly' ? [] : ['machine_hkd'])] : nominated ? ['quantity'] : ['quantity', 'unit_price_hkd'];
         for (const field of required) number(row[field], `${path}.${field}`, true);
         if (key === 'plastic' && pricing.material_price_basis === 'jaz_common_2024_c') number(materialRate(row, pricing.fx_hkd_per_usd || 1, pricing.material_conversion === 'divide_098_78').usd_per_kg, `${path}.material_usd_per_kg`, true);
         if (key === 'plastic' && pricing.cycle_time_basis === 'target_qty_22h_105') number(row.target_qty, `${path}.target_qty（目标数）`, true, true);
@@ -226,9 +238,17 @@ function calculateJazModel(input) {
         extras.machine_usd = hourly ? extras.machine_hkd_adjusted / fx : costUsd(extras.machine_hkd_adjusted, pricing, 'labor');
         machineUsd += extras.machine_usd;
         machineRaw += extras.machine_hkd_raw;
+      } else if (key === 'electronic' && pricing.nominated_electronic_basis === 'original_rmb' && nominatedElectronic(row)) {
+        extras.nominated_electronic_applied = true;
+        extras.nominated_unit_usd = row.nominated_unit_rmb / row.nominated_fx_rmb_per_usd;
+        amount = row.quantity * (row.unit_price_hkd ?? extras.nominated_unit_usd * fx);
+      } else if (key === 'electronic' && pricing.pcba_cost_basis === 'marked_summary' && row.pcba_summary_hkd != null) {
+        amount = row.pcba_summary_hkd;
+        extras.unit_price_hkd = amount;
+        extras.pcba_summary_applied = true;
       } else amount = row.quantity * row.unit_price_hkd;
       if (!Number.isFinite(amount)) throw invalid(`blocks.${key} 金额溢出`);
-      const usd = costUsd(amount, pricing, key);
+      const usd = extras.nominated_electronic_applied ? row.quantity * extras.nominated_unit_usd : extras.pcba_summary_applied ? amount / 0.98 / 7.8 : costUsd(amount, pricing, key);
       const excluded = key === 'labor' && pricing.labor_cost_basis === 'exclude_production_fixture' && isProductionFixture(row.description);
       if (key === 'labor') {
         extras.excluded_from_quote = excluded;
@@ -248,13 +268,14 @@ function calculateJazModel(input) {
   const rawHkd = Object.values(blocks).reduce((sum, block) => sum + block.total_hkd, 0);
   const specialHkd = blocks.electronic.rows.filter(row => row.pricing_group === 'special').reduce((sum, row) => sum + row.amount_hkd, 0);
   const specialUsd = blocks.electronic.rows.filter(row => row.pricing_group === 'special').reduce((sum, row) => sum + row.amount_usd, 0);
+  const summaryPcbaUsd = blocks.electronic.rows.filter(row => row.pcba_summary_applied).reduce((sum, row) => sum + row.amount_usd, 0);
   const rawUsd = Object.values(blocks).reduce((sum, block) => sum + block.total_usd, 0);
   const mainHkd = (rawUsd - specialUsd) * fx;
   let finalUsd = 0;
   let afterMarkupHkd = 0;
   let beforeAmortUsd = 0;
   if (hasRows && pricing.mode === 'detail') {
-    afterMarkupHkd = (mainHkd + pricing.surcharge_hkd) * pricing.main_multiplier + specialUsd * fx * pricing.electronic_multiplier;
+    afterMarkupHkd = (mainHkd + pricing.surcharge_hkd) * pricing.main_multiplier + (specialUsd - summaryPcbaUsd) * fx * pricing.electronic_multiplier + summaryPcbaUsd * fx;
     beforeAmortUsd = afterMarkupHkd / pricing.divisor / fx;
     finalUsd = beforeAmortUsd + pricing.mold_amortization_usd;
   } else if (hasRows) {

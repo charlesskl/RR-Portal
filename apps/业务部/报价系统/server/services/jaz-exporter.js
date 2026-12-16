@@ -8,6 +8,7 @@ const { usesCostConversion, costUsd } = require('./jaz-currency');
 const { decorationOperationCount } = require('./jaz-decoration');
 const { laborTemplateRow, fabricMetadata, electronicDisplayRows, preserveTemplateNormalFont } = require('./jaz-template-format');
 
+const { checkPackagingArea } = require('./jaz-packaging-format');
 const { applyJazBilingual } = require('./jaz-bilingual-format');
 
 const TEMPLATE = path.join(__dirname, '../templates/JAZ-PCE-template.xlsx');
@@ -92,7 +93,7 @@ function removeParameterSheet(workbook, parameters) {
 }
 
 async function buildJazWorkbook(model, options = {}) {
-  model = withJazCustomerPricing(model);
+  model = withJazCustomerPricing(model, { preserveElectronicBasis: options.preserveElectronicBasis });
   validateJazModel(model, { complete: true });
   const calculated = calculateJazModel(model);
   if (calculated.is_draft) throw inputError('空白JAZ草稿不能导出报价单');
@@ -119,6 +120,7 @@ async function buildJazWorkbook(model, options = {}) {
   const tools = workbook.getWorksheet('tool plan');
   const parameters = workbook.getWorksheet('报价参数') || workbook.getWorksheet('Sheet3');
   if (!pce || !vqf || !tools || !parameters) throw inputError('JAZ模板缺少VQF、PCE、模具计划或报价参数页');
+  checkPackagingArea(pce); // Check before clearRange erases the template data.
   parameters.name = '报价参数';
   // ExcelJS reads this template rule as containsText/notContainsBlanks, then
   // serializes the latter as an invalid operator. Keep its exact formula/style
@@ -176,12 +178,14 @@ async function buildJazWorkbook(model, options = {}) {
   ['注塑明细', '原机工 HKD/件', '损耗系数', '净重 g', '材料 HKD/g'].forEach((label, index) => text(parameters, `${String.fromCharCode(68 + index)}1`, label));
   ['费用明细', '原单价 HKD', '加价分组', '用量'].forEach((label, index) => text(parameters, `${String.fromCharCode(74 + index)}1`, label));
   let sourceRow = 2;
-  const specialCells = [];
+  const specialCells = [], summaryCells = [];
+  const quotedUnitUsd = (item, key) => item.nominated_electronic_applied ? item.nominated_unit_rmb / item.nominated_fx_rmb_per_usd : costUsd(item.unit_price_hkd, pricing, key);
   const unitFormula = (item, label, key) => {
     const row = sourceRow++;
     text(parameters, `J${row}`, label);
     numeric(parameters, `K${row}`, item.unit_price_hkd);
     text(parameters, `L${row}`, item.pricing_group || 'main');
+    if (item.nominated_electronic_applied) return `(${item.nominated_unit_rmb})/${item.nominated_fx_rmb_per_usd}`;
     return usesCostConversion(pricing, key) ? `${PARAM}K${row}/0.98/7.8` : `${PARAM}K${row}/${PARAM}$B$2`;
   };
 
@@ -210,7 +214,7 @@ async function buildJazWorkbook(model, options = {}) {
         numeric(parameters, `F${source}`, item.loss_factor);
         numeric(parameters, `G${source}`, item.weight_g);
         numeric(parameters, `H${source}`, item.material_hkd_per_g);
-        const fields = { A: blank(item.part_no) ? `T${String(index + 1).padStart(2, '0')}` : item.part_no, B: item.description, C: item.mold_no,
+        const fields = { A: blank(item.part_no) ? `T${String(index + 1).padStart(2, '0')}` : item.part_no, B: item.description, C: null,
           D: machineBasis?.label || item.machine_type, E: item.method || 'INJ', K: item.material };
         for (const [col, value] of Object.entries(fields)) text(pce, `${col}${row}`, value);
         for (const [col, value] of Object.entries({ F: item.sets_per_toy, G: item.cavity_count,
@@ -231,7 +235,7 @@ async function buildJazWorkbook(model, options = {}) {
           text(pce, `D${row}`, item.width); text(pce, `E${row}`, item.fabric_type);
           text(pce, `I${row}`, item.color); text(pce, `J${row}`, item.moq); numeric(pce, `K${row}`, item.quantity);
         }
-        formula(pce, `${unitCol}${row}`, unitFormula(item, `${key}: ${item.description}`, key), costUsd(item.unit_price_hkd, pricing, key));
+        formula(pce, `${unitCol}${row}`, unitFormula(item, `${key}: ${item.description}`, key), quotedUnitUsd(item, key));
         const quantity = row === 77 ? `${PARAM}M${sourceRow - 1}` : `K${row}`;
         if (row === 77) numeric(parameters, `M${sourceRow - 1}`, item.quantity);
         formula(pce, `Q${row}`, `${quantity}*${unitCol}${row}`, item.amount_usd);
@@ -247,9 +251,19 @@ async function buildJazWorkbook(model, options = {}) {
         } else if (item.source_items) {
           const terms = item.source_items.map(source => `${source.quantity}*(${unitFormula(source, `${key}: ${source.description}`, key)})`);
           formula(pce, `N${row}`, terms.length === 1 ? terms[0] : `SUM(${terms.join(',')})`, item.amount_usd);
-        } else formula(pce, `N${row}`, unitFormula(item, `${key}: ${item.description}`, key), costUsd(item.unit_price_hkd, pricing, key));
+        } else formula(pce, `N${row}`, unitFormula(item, `${key}: ${item.description}`, key), quotedUnitUsd(item, key));
         formula(pce, `Q${row}`, `M${row}*N${row}`, item.amount_usd);
-        if (key === 'electronic' && item.pricing_group === 'special') specialCells.push(`PCE!Q${row}`);
+        if (key === 'electronic' && item.pricing_group === 'special') {
+          specialCells.push(`PCE!Q${row}`);
+          // Keep the already marked portion linked to the editable PCE row.
+          const items = item.source_items || [item];
+          const summaries = items.filter(part => part.pcba_summary_applied);
+          if (summaries.length === items.length) summaryCells.push(`PCE!Q${row}`);
+          else if (summaries.length) {
+            const terms = summaries.map(part => `${part.pcba_summary_hkd}/0.98/7.8`);
+            summaryCells.push(`PCE!M${row}*(${terms.join('+')})`);
+          }
+        }
       }
     });
     formula(pce, `Q${block.total}`, `SUM(Q${block.start}:Q${block.end})`, blocks[key].total_usd);
@@ -301,9 +315,13 @@ async function buildJazWorkbook(model, options = {}) {
     formula(parameters, 'B19', 'PCE!Q131', calculated.totals.final_usd);
   } else {
     text(parameters, 'A15', '主体及附加费用 HKD'); formula(parameters, 'B15', 'B14*B2+B8', calculated.totals.main_hkd + pricing.surcharge_hkd);
+    const summaryPcba = blocks.electronic.rows.filter(item => item.pcba_summary_applied);
+    const summaryPcbaUsd = summaryPcba.reduce((sum, item) => sum + item.amount_usd, 0);
+    text(parameters, 'A20', '已含源电子加价的PCBA USD');
+    formula(parameters, 'B20', summaryCells.join('+') || '0', summaryPcbaUsd);
     const markedHkd = (calculated.totals.main_hkd + pricing.surcharge_hkd) * pricing.main_multiplier
-      + calculated.totals.special_usd * fx * pricing.electronic_multiplier;
-    text(parameters, 'A16', '分别加价后 HKD'); formula(parameters, 'B16', 'B15*B5+B13*B2*B6', markedHkd);
+      + (calculated.totals.special_usd - summaryPcbaUsd) * fx * pricing.electronic_multiplier + summaryPcbaUsd * fx;
+    text(parameters, 'A16', '分别加价后 HKD'); formula(parameters, 'B16', 'B15*B5+(B13-B20)*B2*B6+B20*B2', markedHkd);
     text(parameters, 'A17', '折算报价 USD'); formula(parameters, 'B17', 'B16/B7/B2', markedHkd / pricing.divisor / fx);
     text(parameters, 'A18', '独立模具摊费 USD'); formula(parameters, 'B18', 'B9', pricing.mold_amortization_usd);
     text(pce, 'A131', 'Piece Price from Quotation Detail');

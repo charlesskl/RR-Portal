@@ -3232,7 +3232,7 @@ body.theme-light #loginPassword {
 .qa-paper .qa-document-title { font-size: 16px !important; line-height: 20px !important; }
 .qa-paper .qa-report-meta { height: 22px !important; display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 12px !important; font-size: 11px !important; }
 .qa-paper .qa-report-meta > span:last-child { max-width: 56% !important; overflow-wrap: anywhere !important; }
-.qa-paper .qa-report-meta b { font-weight: 400 !important; font-size: 10px !important; }
+.qa-paper .qa-report-meta b { display: inline-block !important; width: 160px !important; min-height: 14px !important; margin-left: 4px !important; border-bottom: 1px solid #111 !important; text-align: left !important; vertical-align: bottom !important; font-weight: 400 !important; font-size: 10px !important; }
 .qa-paper .qa-check { width: 9px !important; height: 9px !important; display: inline-block !important; vertical-align: baseline !important; border: 1px solid #111 !important; margin-right: 4px !important; position: relative !important; background: white !important; flex-shrink: 0 !important; }
 .qa-paper .qa-check.checked::after { content: '✓' !important; position: absolute !important; left: 0 !important; top: -4px !important; font: bold 13px/13px Arial, sans-serif !important; color: #111 !important; }
 .qa-paper .qa-form-table { table-layout: fixed !important; width: 100% !important; border-collapse: collapse !important; border: 1px solid #111 !important; margin: 0 !important; font: inherit !important; }

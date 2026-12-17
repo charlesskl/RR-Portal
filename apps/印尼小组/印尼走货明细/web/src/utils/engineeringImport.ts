@@ -357,7 +357,9 @@ export async function importEngineeringFile(file: File, opts?: { hsDict?: HsDict
 
   const findSheet = (kws: string[]) => wb.SheetNames.find(n => kws.some(k => n.includes(k)))
   const snMold = findSheet(['排模'])
-  const snExt  = findSheet(['外购'])
+  // Drawing tabs can precede the list. Only use non-drawing tabs for purchased-part rows.
+  const purchaseSheets = wb.SheetNames.filter(name => /外[购購]/.test(name) && !/[图圖]/.test(name))
+  const snExt = purchaseSheets.find(name => /外[购購].*清[单單]/.test(name)) ?? purchaseSheets[0]
 
   if (!snMold && !snExt) throw new Error('未找到 "排模表" 或 "外购清单" sheet')
 

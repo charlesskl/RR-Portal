@@ -320,3 +320,25 @@ describe('bilingual mold layout', () => {
     expect(result.moldings[0].parts?.[0].netPerPc).toBe(0.004)
   })
 })
+
+it('prefers the purchased-parts list over earlier drawings and legacy tabs', async () => {
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['产品编号: A001', '产品名称: 样品'],
+    ['工模编号', '工模名称', '物料名称'],
+  ]), 'C1排模表')
+  const makeSheet = (name: string) => XLSX.utils.aoa_to_sheet([
+    ['产品编号: A001', '产品名称: 样品'],
+    ['类别', '物料名称', '用量', '生产地'],
+    ['其它类', name, 1, '中国'],
+    ['其它类', '印尼物料', 1, '印尼'],
+  ])
+  XLSX.utils.book_append_sheet(workbook, makeSheet('规格图示例'), 'F3外购规格图')
+  XLSX.utils.book_append_sheet(workbook, makeSheet('旧版物料'), '外购资料')
+  XLSX.utils.book_append_sheet(workbook, makeSheet('清单物料'), 'F2外购清单')
+  const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xls' }) as ArrayBuffer
+
+  const result = await importEngineeringFile({ arrayBuffer: async () => bytes } as File)
+
+  expect(result.materials.map(item => item.name_zh)).toEqual(['清单物料'])
+})

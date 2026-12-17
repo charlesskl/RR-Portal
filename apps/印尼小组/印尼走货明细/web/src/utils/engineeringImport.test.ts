@@ -321,24 +321,34 @@ describe('bilingual mold layout', () => {
   })
 })
 
-it('prefers the purchased-parts list over earlier drawings and legacy tabs', async () => {
-  const workbook = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
-    ['产品编号: A001', '产品名称: 样品'],
-    ['工模编号', '工模名称', '物料名称'],
-  ]), 'C1排模表')
-  const makeSheet = (name: string) => XLSX.utils.aoa_to_sheet([
-    ['产品编号: A001', '产品名称: 样品'],
-    ['类别', '物料名称', '用量', '生产地'],
-    ['其它类', name, 1, '中国'],
-    ['其它类', '印尼物料', 1, '印尼'],
-  ])
-  XLSX.utils.book_append_sheet(workbook, makeSheet('规格图示例'), 'F3外购规格图')
-  XLSX.utils.book_append_sheet(workbook, makeSheet('旧版物料'), '外购资料')
-  XLSX.utils.book_append_sheet(workbook, makeSheet('清单物料'), 'F2外购清单')
-  const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xls' }) as ArrayBuffer
+describe.each(['xls', 'xlsx'] as const)('purchase sheet selection (%s)', bookType => {
+  async function readSheets(names: string[]) {
+    const workbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['产品编号: A001', '产品名称: 样品'],
+      ['工模编号', '工模名称', '物料名称'],
+    ]), 'C1排模表')
+    for (const name of names) {
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+        ['产品编号: A001', '产品名称: 样品'],
+        ['类别', '物料名称', '用量', '生产地'],
+        ['其它类', name, 1, '中国'],
+        ['其它类', '印尼物料', 1, '印尼'],
+      ]), name)
+    }
+    const bytes = XLSX.write(workbook, { type: 'array', bookType }) as ArrayBuffer
+    const result = await importEngineeringFile({ arrayBuffer: async () => bytes } as File)
+    return result.materials.map(item => item.name_zh)
+  }
 
-  const result = await importEngineeringFile({ arrayBuffer: async () => bytes } as File)
+  it.each(['F2外购清单', 'F2外购清单（附图）', '外購件清單(含圖片)', 'F2 外 购 清 单'])(
+    'uses %s ahead of legacy material tabs and never imports drawing rows', async name => {
+      expect(await readSheets(['F3外购规格图', '外購清單規格圖', '外购资料', name])).toEqual([name])
+    },
+  )
 
-  expect(result.materials.map(item => item.name_zh)).toEqual(['清单物料'])
+  it('retains the legacy fallback and skips drawing-only sheets', async () => {
+    expect(await readSheets(['F3外购规格图', '外购资料'])).toEqual(['外购资料'])
+    expect(await readSheets(['F3外购规格图', '外購圖'])).toEqual([])
+  })
 })

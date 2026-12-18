@@ -1,7 +1,7 @@
 import { normalizeToolCurrency } from '../utils/toolPrice'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  App, Button, Card, Checkbox, Col, DatePicker, Drawer, Dropdown, Form, Input, InputNumber, Modal, Popconfirm,
+  App, Button, Card, Checkbox, Col, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm,
   Row, Select, Space, Table, Tag, Typography,
 } from 'antd'
 import dayjs from 'dayjs'
@@ -9,7 +9,7 @@ import { api, type Material, type Dictionaries } from '../api/client'
 import { purchaseItemCodes, resolvePurchaseCustoms } from '../utils/purchaseCustoms'
 import { numToChinese, poCorrectHsyNumber, poLineCurrency, poDetermineEntity, poGenContractNo, PO_ENTITY_META, type PoEntity } from '../utils/poNumber'
 import './PurchasePage.css'
-import { type ContractAmountFormat, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
+import { combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
 import PurchaseMaterialPicker from '../components/PurchaseMaterialPicker'
 import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
 import { linkPurchaseLine, matchingLineSchedules } from '../utils/purchaseScheduleLink'
@@ -373,27 +373,6 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
     return { ...it, price: Number(pick.unitPrice), currency: (!overwrite && it.currency) || pick.currency || it.currency }
   })
   return { items, hit }
-}
-
-function ContractExportButton({ onExport, loading, children }: {
-  onExport: (format: ContractAmountFormat) => Promise<void>
-  loading?: boolean
-  children: ReactNode
-}) {
-  return (
-    <Dropdown.Button
-      loading={loading}
-      disabled={loading}
-      trigger={['click']}
-      icon={<span aria-label="更多合同导出格式">▾</span>}
-      onClick={() => onExport('standard')}
-      menu={{ items: [{
-        key: 'wps',
-        label: <div>WPS 专用（大写金额短公式）<br /><Typography.Text type="secondary">仅用 WPS 打开，其他软件可能显示错误币种</Typography.Text></div>,
-        onClick: () => onExport('wps'),
-      }] }}
-    >{children}</Dropdown.Button>
-  )
 }
 
 export default function PurchasePage() {
@@ -1360,7 +1339,7 @@ export default function PurchasePage() {
   }
 
   // 单张和批量导出共用同一合同格式；批量仅使用已保存的订单。
-  async function buildContractSheet(po?: PoDetail, format: ContractAmountFormat = 'standard') {
+  async function buildContractSheet(po?: PoDetail) {
     const XLSX = await import('xlsx-js-style')
     const v = po || form.getFieldsValue()
     const contractItems = po ? (po.items ?? []) : items
@@ -1544,19 +1523,19 @@ export default function PurchasePage() {
       setStyle(r, 5, { font: { sz: 12 }, alignment: left })
     }
 
-    formatPurchaseContractTotals(ws, sumRow, format)
+    formatPurchaseContractTotals(ws, sumRow)
     formatPurchaseContractFonts(ws)
     return { ws, poNo, supplier, entity }
   }
 
-  async function exportSingle(format: ContractAmountFormat) {
+  async function exportSingle() {
     if (!editing?.id) { message.warning('请先打开 / 保存一张 PO'); return }
     try {
       const XLSX = await import('xlsx-js-style')
-      const { ws, poNo, supplier } = await buildContractSheet(undefined, format)
+      const { ws, poNo, supplier } = await buildContractSheet()
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, '购销合同')
-      XLSX.writeFile(wb, `${poNo}_${supplier}_购销合同${format === 'wps' ? '_WPS' : ''}.xlsx`)
+      XLSX.writeFile(wb, `${poNo}_${supplier}_购销合同.xlsx`)
       message.success('已导出购销合同')
     } catch {
       message.error('导出失败，请确认订单及物料数据可读取后重试')
@@ -1564,7 +1543,7 @@ export default function PurchasePage() {
   }
 
   const [exportingContracts, setExportingContracts] = useState(false)
-  async function exportContractsByEntity(format: ContractAmountFormat) {
+  async function exportContractsByEntity() {
     if (!filtered.length) { message.warning('当前筛选没有可导出的采购订单'); return }
     setExportingContracts(true)
     try {
@@ -1573,10 +1552,10 @@ export default function PurchasePage() {
       // 逐单加载，避免大批导出时同时请求过多物料数据；任何失败均停止导出。
       for (const summary of filtered) {
         const { data } = await api.get<PoDetail>(`/purchase/${summary.id}`)
-        contracts.push(await buildContractSheet(data, format))
+        contracts.push(await buildContractSheet(data))
       }
       const wb = combinePurchaseContracts(contracts)
-      XLSX.writeFile(wb, `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}${format === 'wps' ? '_WPS' : ''}.xlsx`)
+      XLSX.writeFile(wb, `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}.xlsx`)
       message.success(`已导出 ${contracts.length} 张订单，分为 ${wb.SheetNames.length} 个采购主体工作表`)
     } catch (error) {
       message.error(`合并导出失败，未生成文件：${error instanceof Error ? error.message : '请重试'}`)
@@ -1799,7 +1778,7 @@ export default function PurchasePage() {
             />
             <Button onClick={() => setStatsOpen(true)}>📋 PO 数据</Button>
             <Button onClick={exportFiltered}>📤 导出 Excel (按筛选)</Button>
-            <ContractExportButton loading={exportingContracts} onExport={exportContractsByEntity}>合并导出合同（按主体/当前筛选）</ContractExportButton>
+            <Button loading={exportingContracts} onClick={exportContractsByEntity}>合并导出合同（按主体/当前筛选）</Button>
             <Button disabled={poSelKeys.length < 2} onClick={openOrderMerge}>合并采购单 ({poSelKeys.length})</Button>
             <Popconfirm
               title={`删除选中的 ${poSelKeys.length} 张 PO？不可恢复`}
@@ -1958,7 +1937,7 @@ export default function PurchasePage() {
             <Button onClick={undoMerge} disabled={!mergeUndo}>↩ 取消合并</Button>
             <Button onClick={applyQuotes}>💲 套用报价</Button>
             <Button onClick={backfillNetWeight}>⚖ 回填净重</Button>
-            <ContractExportButton onExport={exportSingle}>📤 导出本张</ContractExportButton>
+            <Button onClick={exportSingle}>📤 导出本张</Button>
             <Button onClick={() => setDrawerFull(!drawerFull)}>{drawerFull ? '⤢ 退出全屏' : '⤡ 全屏'}</Button>
             <Button type="primary" onClick={save}>💾 保存</Button>
           </Space>

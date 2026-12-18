@@ -162,7 +162,7 @@ it('公司抬头 22 号、购销合同 18 号，其余 12 号加粗，合并后�
 })
 
 describe('采购合同合计与大写布局', () => {
-  it.each(['人民币', '美金'])('按样表对齐%s金额且保留计算公式', currency => {
+  it.each(['人民币', '美金'])('WPS 短公式按样表对齐%s金额并引用各自合计', currency => {
     const ws = XLSX.utils.aoa_to_sheet([
       ['', '', '', 1636.2, '', 3.04938272, 4989.4],
       ['', '', '', '', '合计', '', 4989.4, ''],
@@ -172,7 +172,7 @@ describe('采购合同合计与大写布局', () => {
     ws.G2.z = currency === '人民币' ? '"¥"#,##0.00' : '"US$"#,##0.00'
     ws['!cols'] = Array.from({ length: 8 }, (_, index) => ({ wch: index === 7 ? 18 : 13 }))
     ws.G3.s = { font: { sz: 11 }, border: { bottom: { style: 'thin' } } }
-    formatPurchaseContractTotals(ws, 1)
+    formatPurchaseContractTotals(ws, 1, 'wps')
     expect(ws['!merges']).toEqual([
       { s: { r: 1, c: 4 }, e: { r: 1, c: 5 } },
       { s: { r: 1, c: 6 }, e: { r: 1, c: 7 } },
@@ -191,10 +191,29 @@ describe('采购合同合计与大写布局', () => {
     expect(combined.F8.v).toBe(currency)
     expect(combined.G3).toMatchObject({ t: 'n', v: 4989.4, f: 'G2' })
     expect(combined.G8).toMatchObject({ t: 'n', v: 4989.4, f: 'G7' })
-    expect(combined.G8.z).toBe('[DBNum2][$RMB]G/通用格式;[红色][DBNum2][$RMB]G/通用格式')
+    // 与 WPS 原生人民币大写格式保存后的 XLSX 格式码一致。
+    expect(combined.G3.z).toBe(combined.G8.z)
+    expect(combined.G8.z).toBe('[DBNum2][$RMB]General;[Red][DBNum2][$RMB]General')
     expect(combined.G7.f).toBe('ROUND(SUM(G6:G6),2)')
     expect(combined.G7.v).toBe(4989.4)
     expect(combined['!merges']).toContainEqual({ s: { r: 7, c: 6 }, e: { r: 7, c: 7 } })
+  })
+
+  it.each(['人民币', '美金'])('默认%s导出保留通用公式及中文预览，不依赖 WPS 格式', currency => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['', '', '', '', '合计', '', -1.05, ''],
+      ['', '', '', '', '大写', currency, '壹元零伍分', ''],
+    ])
+    formatPurchaseContractTotals(ws, 0)
+    const wb = combinePurchaseContracts([{ entity: 'HD_GLOBAL', ws }, { entity: 'HD_GLOBAL', ws }])
+    const combined = XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { cellNF: true }).Sheets['华登全球']
+    for (const row of [2, 6]) {
+      const amount = combined[`G${row}`]
+      expect(combined[`F${row}`].v).toBe(currency)
+      expect(amount).toMatchObject({ t: 's', v: '负壹元零伍分' })
+      expect(amount.z).not.toContain('RMB')
+      expect(new Set(amount.f.match(/G\d+/g))).toEqual(new Set([`G${row - 1}`]))
+    }
   })
 
   it('长大写金额增加行高，不挤进备注的单个窄格', () => {
@@ -202,7 +221,7 @@ describe('采购合同合计与大写布局', () => {
       ['', '', '', '', '合计', '', 123456789.99, ''],
       ['', '', '', '', '大写', '人民币', '壹亿贰仟叁佰肆拾伍万陆仟柒佰捌拾玖元玖角玖分', ''],
     ])
-    formatPurchaseContractTotals(ws, 0)
+    formatPurchaseContractTotals(ws, 0, 'wps')
     expect(ws['!rows']?.[1]?.hpt).toBeGreaterThan(24)
     expect(ws.G2).toMatchObject({ t: 'n', v: 123456789.99, f: 'G1' })
   })

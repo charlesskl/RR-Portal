@@ -33,9 +33,42 @@ export function formatPurchaseContractFonts(ws: XLSX.WorkSheet) {
   }
 }
 
-/** 合计/大写按采购合同样表定位；sumRow 为从 0 开始的行号，不改金额或公式。 */
+/** 用 Excel 和 WPS 的通用公式生成中文大写，避免依赖地区数字格式或宏。 */
+function chineseAmountFormula(total: string): string {
+  const digits = '"零壹贰叁肆伍陆柒捌玖"'
+  const cents = `ROUND(ABS(${total})*100,0)`
+  const whole = `INT(${cents}/100)`
+  const digit = (position: number) => `MOD(INT(${whole}/10^${position}),10)`
+  const chinese = (value: string) => `MID(${digits},${value}+1,1)`
+  const units = ['仟', '佰', '拾', '']
+  const groups = ['万亿', '亿', '万', ''].map((section, group) => {
+    const start = (3 - group) * 4
+    const parts = units.map((unit, index) => {
+      const position = start + 3 - index
+      const current = digit(position)
+      // Emit a zero only at the end of a gap within a four-digit section.
+      const zero = index === 0 ? '' : `IF(AND(${whole}>=10^${position + 1},${digit(position + 1)}=0),"零","")&`
+      return `IF(${current}=0,"",${zero}${chinese(current)}&"${unit}")`
+    })
+    if (section) parts.push(`IF(MOD(INT(${whole}/10^${start}),10000)>0,"${section}","")`)
+    return parts.join('&')
+  })
+  const jiao = `MOD(INT(${cents}/10),10)`
+  const fen = `MOD(${cents},10)`
+  return `IF(AND(${total}<0,${cents}>0),"负","")&IF(${whole}=0,"零",${groups.join('&')})&"元"`
+    + `&IF(MOD(${cents},100)=0,"整",IF(${jiao}=0,"零",${chinese(jiao)}&"角")&IF(${fen}=0,"",${chinese(fen)}&"分"))`
+}
+
+/** 合计和大写按采购合同样表定位，大写随本合同合计重算。 */
 export function formatPurchaseContractTotals(ws: XLSX.WorkSheet, sumRow: number) {
   const upperRow = sumRow + 1
+  const totalAddress = XLSX.utils.encode_cell({ r: sumRow, c: 6 })
+  const uppercase = ws[XLSX.utils.encode_cell({ r: upperRow, c: 6 })]
+  if (ws[totalAddress]?.t === 'n' && uppercase?.t === 's') {
+    uppercase.f = chineseAmountFormula(totalAddress)
+    // Keep the cached result for spreadsheet previews that do not calculate formulas.
+    if (ws[totalAddress].v < 0 && !String(uppercase.v).startsWith('负')) uppercase.v = '负' + uppercase.v
+  }
   ws['!merges'] ||= []
   ws['!merges'].push(
     { s: { r: sumRow, c: 4 }, e: { r: sumRow, c: 5 } },

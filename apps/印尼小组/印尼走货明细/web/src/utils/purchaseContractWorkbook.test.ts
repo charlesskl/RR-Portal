@@ -185,14 +185,29 @@ describe('采购合同合计与大写布局', () => {
     expect(ws.G3.s.border.bottom.style).toBe('thin')
     expect(ws['!rows']?.[2]?.hpt).toBeGreaterThanOrEqual(24)
     const wb = combinePurchaseContracts([{ entity: 'HD_GLOBAL', ws }, { entity: 'HD_GLOBAL', ws }])
-    const restored = XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellStyles: true })
+    const restored = XLSX.read(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellStyles: true, cellNF: true })
     const combined = restored.Sheets['华登全球']
     expect(combined.E8.v).toBe('大写')
     expect(combined.F8.v).toBe(currency)
-    expect(combined.G8.v).toBe('肆仟玖佰捌拾玖元肆角')
+    expect(combined.G3).toMatchObject({ t: 'n', v: 4989.4, f: 'G2' })
+    expect(combined.G8).toMatchObject({ t: 'n', v: 4989.4, f: 'G7' })
+    // 以 WPS 另存的 XLSX 格式码为准，避免写入界面显示的中文格式码。
+    expect(combined.G3.z).toBe(combined.G8.z)
+    expect(combined.G8.z).toBe('[DBNum2][$RMB]General;[Red][DBNum2][$RMB]General')
     expect(combined.G7.f).toBe('ROUND(SUM(G6:G6),2)')
     expect(combined.G7.v).toBe(4989.4)
     expect(combined['!merges']).toContainEqual({ s: { r: 7, c: 6 }, e: { r: 7, c: 7 } })
+  })
+
+  it('WPS 只有角时补整字，合并行预留换行高度', () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['', '', '', '', '合计', '', 4989.4, ''],
+      ['', '', '', '', '大写', '美金', '肆仟玖佰捌拾玖元肆角', ''],
+    ])
+    ws['!cols'] = Array.from({ length: 8 }, () => ({ wch: 11 }))
+    formatPurchaseContractTotals(ws, 0)
+    expect(ws['!rows']?.[1]?.hpt).toBeGreaterThan(24)
+    expect(ws.G2).toMatchObject({ t: 'n', v: 4989.4, f: 'G1' })
   })
 
   it('长大写金额增加行高，不挤进备注的单个窄格', () => {
@@ -202,7 +217,7 @@ describe('采购合同合计与大写布局', () => {
     ])
     formatPurchaseContractTotals(ws, 0)
     expect(ws['!rows']?.[1]?.hpt).toBeGreaterThan(24)
-    expect(ws.G2.v).toBe('壹亿贰仟叁佰肆拾伍万陆仟柒佰捌拾玖元玖角玖分')
+    expect(ws.G2).toMatchObject({ t: 'n', v: 123456789.99, f: 'G1' })
   })
 })
 

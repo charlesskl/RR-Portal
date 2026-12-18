@@ -33,41 +33,27 @@ export function formatPurchaseContractFonts(ws: XLSX.WorkSheet) {
   }
 }
 
-/** 用 Excel 和 WPS 的通用公式生成中文大写，避免依赖地区数字格式或宏。 */
-function chineseAmountFormula(total: string): string {
-  const digits = '"零壹贰叁肆伍陆柒捌玖"'
-  const cents = `ROUND(ABS(${total})*100,0)`
-  const whole = `INT(${cents}/100)`
-  const digit = (position: number) => `MOD(INT(${whole}/10^${position}),10)`
-  const chinese = (value: string) => `MID(${digits},${value}+1,1)`
-  const units = ['仟', '佰', '拾', '']
-  const groups = ['万亿', '亿', '万', ''].map((section, group) => {
-    const start = (3 - group) * 4
-    const parts = units.map((unit, index) => {
-      const position = start + 3 - index
-      const current = digit(position)
-      // Emit a zero only at the end of a gap within a four-digit section.
-      const zero = index === 0 ? '' : `IF(AND(${whole}>=10^${position + 1},${digit(position + 1)}=0),"零","")&`
-      return `IF(${current}=0,"",${zero}${chinese(current)}&"${unit}")`
-    })
-    if (section) parts.push(`IF(MOD(INT(${whole}/10^${start}),10000)>0,"${section}","")`)
-    return parts.join('&')
-  })
-  const jiao = `MOD(INT(${cents}/10),10)`
-  const fen = `MOD(${cents},10)`
-  return `IF(AND(${total}<0,${cents}>0),"负","")&IF(${whole}=0,"零",${groups.join('&')})&"元"`
-    + `&IF(MOD(${cents},100)=0,"整",IF(${jiao}=0,"零",${chinese(jiao)}&"角")&IF(${fen}=0,"",${chinese(fen)}&"分"))`
-}
+// XLSX 中使用 WPS 内置「人民币大写」保存的格式码。
+// 写入界面中的中文格式码会让 WPS 显示字面量“/通用格式”。
+const UPPERCASE_AMOUNT_FORMAT = '[DBNum2][$RMB]General;[Red][DBNum2][$RMB]General'
 
 /** 合计和大写按采购合同样表定位，大写随本合同合计重算。 */
 export function formatPurchaseContractTotals(ws: XLSX.WorkSheet, sumRow: number) {
   const upperRow = sumRow + 1
   const totalAddress = XLSX.utils.encode_cell({ r: sumRow, c: 6 })
   const uppercase = ws[XLSX.utils.encode_cell({ r: upperRow, c: 6 })]
-  if (ws[totalAddress]?.t === 'n' && uppercase?.t === 's') {
-    uppercase.f = chineseAmountFormula(totalAddress)
-    // Keep the cached result for spreadsheet previews that do not calculate formulas.
-    if (ws[totalAddress].v < 0 && !String(uppercase.v).startsWith('负')) uppercase.v = '负' + uppercase.v
+  let text = String(uppercase?.v || '')
+  const total = ws[totalAddress]
+  if (total?.t === 'n' && uppercase) {
+    // WPS 只到角时会补“整”，负数另有符号，计算合并单元格的行高时一并预留。
+    if (text.endsWith('角')) text += '整'
+    if (total.v < 0 && !text.startsWith('负')) text = '负' + text
+    uppercase.t = 'n'
+    uppercase.v = total.v
+    uppercase.f = totalAddress
+    uppercase.z = UPPERCASE_AMOUNT_FORMAT
+    uppercase.s = { ...uppercase.s, numFmt: UPPERCASE_AMOUNT_FORMAT }
+    delete uppercase.w
   }
   ws['!merges'] ||= []
   ws['!merges'].push(
@@ -85,7 +71,6 @@ export function formatPurchaseContractTotals(ws: XLSX.WorkSheet, sumRow: number)
   }
   // Merged cells do not reliably auto-fit in Excel/WPS; reserve enough height for
   // long Chinese amounts without widening the item table or auxiliary columns.
-  const text = String(ws[XLSX.utils.encode_cell({ r: upperRow, c: 6 })]?.v || '')
   const textWidth = Array.from(text).reduce((width, char) => width + (char.charCodeAt(0) > 255 ? 2 : 1), 0)
   const width = (ws['!cols']?.[6]?.wch || 13) + (ws['!cols']?.[7]?.wch || 18) - 2
   ws['!rows'] ||= []

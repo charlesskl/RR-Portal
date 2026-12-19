@@ -1770,9 +1770,26 @@ export default function ShipmentsPage() {
               { title: '供应商', width: 160, render: (_v, r, i) => fillable(i, 'supplier', <ShipmentTextCell value={r.supplier} onCommit={value => patchItem(i, 'supplier', value)} />) },
               { title: '采购单日期', width: 160, onCell: r => ({ style: r.sources.length > 1 ? GRAY : undefined }), render: (_v, r, i) => r.sources.length > 1 ? mergedCellValue(i, 'po_date') : fillable(i, 'po_date', <DatePicker size="small" style={{ width: '100%' }} format="YYYY-MM-DD" value={shipmentDateOnly(r.po_date) ? dayjs(shipmentDateOnly(r.po_date)) : null} onChange={(v) => patchItem(i, 'po_date', v ? v.format('YYYY-MM-DD') : '')} />) },
               { title: '采购单号', width: 160, onCell: r => ({ style: r.sources.length > 1 ? GRAY : undefined }), render: (_v, r, i) => r.sources.length > 1 ? r.po_no : fillable(i, 'po_no', <ShipmentTextCell value={r.po_no} onCommit={value => patchItem(i, 'po_no', value)} />) },
-              { title: '采购单价', width: 120, onCell: () => ({ style: GRAY }), render: (_v, r) => <span title="本次走货对应的采购金额÷申报数量；原采购单位单价保留在来源批次中，免费备品不收费">{shipmentDeclarationPrice(r).toFixed(4)}</span> },
+              { title: '采购单价', width: 170, onCell: () => ({ style: GRAY }), render: (_v, r) => {
+                const sourcePrices = [...new Set(r.sources.flatMap(source => {
+                  if (!source.outbound_id || source.price == null) return []
+                  const price = source.price.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 8 })
+                  return [`${source.currency || ''}${price} / ${source.purchase_unit || r.purchase_unit || '个'}`]
+                }))]
+                return <div>
+                  <span title="本次走货采购金额 ÷ 申报数量">{shipmentDeclarationPrice(r).toFixed(4)}</span>
+                  {sourcePrices.map(price => <div key={price} className="ant-typography ant-typography-secondary">原采购价 {price}</div>)}
+                </div>
+              } },
               { title: '币种', width: 90, render: (_v, r, i) => fillable(i, 'currency', <Select size="small" value={r.currency || '¥'} options={CURR} onChange={(v) => patchItem(i, 'currency', v)} style={{ width: '100%' }} />) },
-              { title: '采购金额', width: 90, align: 'right', onCell: () => ({ style: GRAY }), render: (_v, r) => { const c = calc(r); return <span title={`备品不收费；计费数量 ${shipmentChargeQuantity(r).toLocaleString('en-US', { maximumFractionDigits: 6 })}，实际走货数量和重量不变`}>{c.purchaseAmount.toFixed(2)}</span> } },
+              { title: '采购金额', width: 105, align: 'right', onCell: () => ({ style: GRAY }), render: (_v, r) => {
+                const chargeQty = shipmentChargeQuantity(r)
+                const pricedOutbound = r.sources.some(source => source.outbound_id && Number(source.price) > 0)
+                return <div title={`备品不收费；计费数量 ${chargeQty.toLocaleString('en-US', { maximumFractionDigits: 6 })}`}>
+                  {calc(r).purchaseAmount.toFixed(2)}
+                  {pricedOutbound && chargeQty === 0 && Number(r.qty) > 0 && <div>计费数量 0</div>}
+                </div>
+              } },
               { title: '报关出口公司', width: 240, render: (_v, r, i) => fillable(i, 'customs_company',
                 <Select size="small" showSearch allowClear style={{ width: '100%' }} placeholder="选择报关出口公司"
                   options={customsOptions} popupMatchSelectWidth={false} value={r.customs_company || undefined}

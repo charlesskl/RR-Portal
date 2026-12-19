@@ -35,6 +35,36 @@ public class ShipmentOutboundLinkTests
     private static JsonElement FirstRow(IActionResult result) =>
         JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(result).Value).GetProperty("items")[0];
 
+    [Theory]
+    [InlineData(6070, "0.3396", "2037.60")]
+    [InlineData(6068, "0.0692", "415.20")]
+    public async Task Unlinked_drafts_do_not_consume_paid_stock_before_real_outbound(int quantity, string price, string amount)
+    {
+        await using var f = await Fixture.Create(); if (f is null) return;
+        await SetPaidStock(f);
+        await f.Db.ExecuteAsync("""
+            UPDATE po_receipts SET qty=6000, spare_qty=@quantity-6000;
+            UPDATE outbound SET qty=@quantity;
+            INSERT INTO shipments(id,status) VALUES (42,'draft'),(43,'draft'),(44,'draft');
+            INSERT INTO shipment_items(shipment_id,seq,material_id,po_no,qty,outbound_id,price)
+            SELECT id,1,66,'SYN-PAID-2500',@quantity,CASE WHEN id=44 THEN 1 END,@unitPrice FROM shipments;
+            """, new { quantity, unitPrice = decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture) });
+        var row = FirstRow(await f.Controller.Get(44));
+        var limit = row.GetProperty("purchase_charge_limit").GetDecimal();
+        Assert.Equal(6000m, limit);
+        Assert.Equal(decimal.Parse(amount, System.Globalization.CultureInfo.InvariantCulture),
+            limit * row.GetProperty("price").GetDecimal());
+        async Task<decimal> Remaining(int id) => JsonSerializer.SerializeToElement(
+            Assert.IsType<OkObjectResult>(await f.Controller.PurchaseBasis("1", id)).Value)[0]
+            .GetProperty("purchase_charge_limit").GetDecimal();
+        Assert.Equal(6000m, await Remaining(44));
+        Assert.Equal(0m, await Remaining(45)); // Explicit OUT still reserves stock in a draft.
+        await f.Db.ExecuteAsync("UPDATE shipments SET status='loaded' WHERE id=42");
+        Assert.Equal(0m, await Remaining(44)); // Confirmed legacy allocation still counts.
+        await f.Db.ExecuteAsync("UPDATE shipment_items SET material_snapshot='{}' WHERE shipment_id=42");
+        Assert.Equal(6000m, await Remaining(44)); // Unlinked imports have their own price.
+    }
+
     [Fact]
     public async Task Paid_stock_first_2520_physical_units_charge_2500_not_a_proportional_discount()
     {

@@ -1,4 +1,6 @@
 import * as XLSX from 'xlsx-js-style'
+import JSZip from 'jszip'
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
 import type { PoEntity } from './poNumber'
 import { roundPurchaseContractAmount } from './purchaseAmount'
 export { roundPurchaseContractAmount } from './purchaseAmount'
@@ -111,4 +113,40 @@ export function combinePurchaseContracts(contracts: { entity: PoEntity; ws: XLSX
     XLSX.utils.book_append_sheet(wb, sheet, name)
   }
   return wb
+}
+
+// 数值格式不会自动换行，xlsx-js-style 也不写入 shrinkToFit。只调整大写金额对应的样式。
+async function fitUppercaseAmounts(zip: JSZip) {
+  const path = 'xl/styles.xml'
+  const doc = new DOMParser().parseFromString(await zip.file(path)!.async('string'), 'application/xml')
+  const ids = new Set(Array.from(doc.getElementsByTagName('numFmt'))
+    .filter(fmt => fmt.getAttribute('formatCode') === UPPERCASE_AMOUNT_FORMAT)
+    .map(fmt => fmt.getAttribute('numFmtId')))
+  if (!ids.size) return
+  const styles = doc.getElementsByTagName('cellXfs')[0]
+  for (const style of Array.from(styles.getElementsByTagName('xf'))) {
+    if (!ids.has(style.getAttribute('numFmtId'))) continue
+    const alignment = style.getElementsByTagName('alignment')[0]
+    alignment.removeAttribute('wrapText')
+    alignment.setAttribute('shrinkToFit', '1')
+  }
+  zip.file(path, new XMLSerializer().serializeToString(doc))
+}
+
+export async function buildPurchaseContractWorkbook(wb: XLSX.WorkBook): Promise<Blob> {
+  const zip = await JSZip.loadAsync(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }))
+  await fitUppercaseAmounts(zip)
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+}
+
+export function downloadPurchaseContractWorkbook(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  try { link.click() } finally {
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }

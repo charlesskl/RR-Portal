@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx-js-style'
-import { combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
+import JSZip from 'jszip'
+import { DOMParser } from '@xmldom/xmldom'
+import { buildPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
 import { numToChinese } from './poNumber'
 
 describe('采购导出计算精度', () => {
@@ -210,7 +212,7 @@ describe('采购合同合计与大写布局', () => {
     expect(ws.G2).toMatchObject({ t: 'n', v: 4989.4, f: 'G1' })
   })
 
-  it('长大写金额增加行高，不挤进备注的单个窄格', () => {
+  it('导出长大写金额时仅缩放大写栏，避免 WPS 将数值显示为井号', async () => {
     const ws = XLSX.utils.aoa_to_sheet([
       ['', '', '', '', '合计', '', 123456789.99, ''],
       ['', '', '', '', '大写', '人民币', '壹亿贰仟叁佰肆拾伍万陆仟柒佰捌拾玖元玖角玖分', ''],
@@ -218,6 +220,19 @@ describe('采购合同合计与大写布局', () => {
     formatPurchaseContractTotals(ws, 0)
     expect(ws['!rows']?.[1]?.hpt).toBeGreaterThan(24)
     expect(ws.G2).toMatchObject({ t: 'n', v: 123456789.99, f: 'G1' })
+    formatPurchaseContractFonts(ws)
+    const wb = combinePurchaseContracts([{ entity: 'HSY', ws }])
+    const zip = await JSZip.loadAsync(await (await buildPurchaseContractWorkbook(wb)).arrayBuffer())
+    const xml = async (path: string) => new DOMParser().parseFromString(await zip.file(path)!.async('string'), 'application/xml')
+    const sheet = await xml('xl/worksheets/sheet1.xml')
+    const styles = (await xml('xl/styles.xml')).getElementsByTagName('cellXfs')[0].getElementsByTagName('xf')
+    const alignment = (address: string) => {
+      const cell = Array.from(sheet.getElementsByTagName('c')).find(c => c.getAttribute('r') === address)!
+      return styles[Number(cell.getAttribute('s'))].getElementsByTagName('alignment')[0]
+    }
+    expect(alignment('G2').getAttribute('shrinkToFit')).toBe('1')
+    expect(alignment('G2').hasAttribute('wrapText')).toBe(false)
+    expect(alignment('G1').hasAttribute('shrinkToFit')).toBe(false)
   })
 })
 

@@ -9,7 +9,7 @@ import { api, type Material, type Dictionaries } from '../api/client'
 import { purchaseItemCodes, resolvePurchaseCustoms } from '../utils/purchaseCustoms'
 import { numToChinese, poCorrectHsyNumber, poLineCurrency, poDetermineEntity, poGenContractNo, PO_ENTITY_META, type PoEntity } from '../utils/poNumber'
 import './PurchasePage.css'
-import { combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
+import { buildPurchaseContractWorkbook, downloadPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
 import PurchaseMaterialPicker from '../components/PurchaseMaterialPicker'
 import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
 import { linkPurchaseLine, matchingLineSchedules } from '../utils/purchaseScheduleLink'
@@ -1535,7 +1535,7 @@ export default function PurchasePage() {
       const { ws, poNo, supplier } = await buildContractSheet()
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, '购销合同')
-      XLSX.writeFile(wb, `${poNo}_${supplier}_购销合同.xlsx`)
+      downloadPurchaseContractWorkbook(await buildPurchaseContractWorkbook(wb), `${poNo}_${supplier}_购销合同.xlsx`)
       message.success('已导出购销合同')
     } catch {
       message.error('导出失败，请确认订单及物料数据可读取后重试')
@@ -1547,7 +1547,6 @@ export default function PurchasePage() {
     if (!filtered.length) { message.warning('当前筛选没有可导出的采购订单'); return }
     setExportingContracts(true)
     try {
-      const XLSX = await import('xlsx-js-style')
       const contracts = []
       // 逐单加载，避免大批导出时同时请求过多物料数据；任何失败均停止导出。
       for (const summary of filtered) {
@@ -1555,7 +1554,7 @@ export default function PurchasePage() {
         contracts.push(await buildContractSheet(data))
       }
       const wb = combinePurchaseContracts(contracts)
-      XLSX.writeFile(wb, `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}.xlsx`)
+      downloadPurchaseContractWorkbook(await buildPurchaseContractWorkbook(wb), `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}.xlsx`)
       message.success(`已导出 ${contracts.length} 张订单，分为 ${wb.SheetNames.length} 个采购主体工作表`)
     } catch (error) {
       message.error(`合并导出失败，未生成文件：${error instanceof Error ? error.message : '请重试'}`)

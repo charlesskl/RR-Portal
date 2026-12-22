@@ -23,7 +23,7 @@ function fixture(options = {}) {
   b.json = expression => JSON.parse(b.run('JSON.stringify(' + expression + ')'));
   const config = { width: 100, height: 200, ...options };
   let serial = 0;
-  for (const id of ['ocrPreview','ocrStatus','ocrRawText','ocrItemsPreview','btnStartOcr','btnRotateOcr','btnApplyOcrToForm','btnParseOcrText']) {
+  for (const id of ['ocrClient','ocrInspDate','ocrPreview','ocrStatus','ocrRawText','ocrItemsPreview','btnStartOcr','btnRotateOcr','btnApplyOcrToForm','btnParseOcrText']) {
     const node = { src: '', value: '', style: {}, textContent: '', disabled: false,
       addEventListener(event, fn) { handlers[id + ':' + event] = fn; } };
     b.elements.set(id, node);
@@ -335,7 +335,7 @@ test('applying a new image replaces all OCR-source fields and saves none of the 
   await x.b.ctx.startOcr(); x.b.ctx.applyOcrToForm();
   assert.equal(x.b.ctx.saveRecord(),true);
   assert.deepEqual(x.b.json('state.records.map(r=>[r.productNo,r.productName,r.orderNo,r.deliveryNo,r.qty,r.date,r.remark,r.client,r.inspDate])'),
-    [['NEW','','','',34,x.b.run('todayStr()'),'','MANUAL-CLIENT','2026-10-31']]);
+    [['NEW','','','',34,x.b.run('todayStr()'),'','','2026-10-31']]);
 });
 
 async function appliedQueue(x) {
@@ -734,4 +734,156 @@ test('new recognition resets row choices and an edited source cannot be applied 
   x.b.ctx.invalidateOcrText();x.b.ctx.setAllOcrItemsIncluded(true);
   assert.equal(x.b.elements.get('btnApplyOcrToForm').disabled,true);
   assert.equal(x.b.ctx.applyOcrToForm(),false);
+});
+
+
+test('supplier matching uses the business name rather than its administrative prefix',async()=>{
+ const x=fixture();x.b.run("_savePartners([{type:'supplier',name:'邵阳'},{type:'supplier',name:'万益'}])");
+ const response=valid();response.fields.supplier='邵阳市万益塑胶制品有限公司';
+ x.upload();x.responses.push(response);await x.b.ctx.startOcr();assert.equal(x.value('ocrSupplier'),'万益');
+});
+
+function reviewFields(x, customer='sky') {
+ for(const [id,value] of Object.entries({ocrDate:'2026-12-09',ocrInspDate:'2026-12-22',ocrSupplier:'邵阳市万益塑胶制品有限公司',ocrClient:customer,ocrType:'成品',ocrDeliveryNo:'0001311'})) x.b.elements.get(id).value=value;
+ x.b.run("onProductNoChange=()=>setVal('f_client','HISTORICAL CLIENT');getSupplierOptions=()=>['邵阳市万益塑胶制品有限公司'];getCustomerOptions=()=>['sky']");
+}
+const reviewedValues=['邵阳市万益塑胶制品有限公司','sky','成品','2026-12-09','2026-12-22','0001311'];
+
+test('reviewed common fields survive applying and saving every selected row with separate PO and quantities',async()=>{
+ const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+ const original=x.b.json('__qcAiResult.common');x.b.ctx.setOcrItemIncluded(1,false);reviewFields(x);x.b.ctx.applyOcrToForm();
+ for(const sku of ['P-FIRST','P-LAST']) {
+  assert.deepEqual(['f_supplier','f_client','f_type','f_date','f_inspDate','f_deliveryNo'].map(id=>x.value(id)),reviewedValues);
+  assert.equal(x.value('f_productNo'),sku);assert.equal(x.b.ctx.saveRecord(),true);
+ }
+ assert.deepEqual(x.b.json('state.records.map(r=>[r.supplier,r.client,r.type,r.date,r.inspDate,r.deliveryNo])'),[reviewedValues,reviewedValues]);
+ assert.deepEqual(x.b.json('state.records.map(r=>[r.productNo,r.orderNo,r.qty])'),[['P-FIRST','PO-FIRST',100],['P-LAST','PO-LAST',300]]);
+ assert.deepEqual(x.b.json('__qcAiResult.common'),original);
+});
+
+test('single apply reads a newly entered customer and preserves the reviewed supplier and type',async()=>{
+ const x=fixture();x.upload();x.responses.push(valid());await x.b.ctx.startOcr();
+ x.b.run("_savePartners([{type:'supplier',name:'邵阳'},{type:'supplier',name:'万益'}])");reviewFields(x);x.b.ctx.applyOcrToForm();
+ assert.deepEqual(['f_supplier','f_client','f_type','f_date','f_inspDate','f_deliveryNo'].map(id=>x.value(id)),reviewedValues);
+ assert.equal(x.b.ctx.saveRecord(),true);
+});
+
+test('deliberately cleared customer remains blank despite historical product suggestions for single and queued rows',async()=>{
+ for(const multi of [false,true]) {
+  const x=fixture();x.upload();const response=multi?selectableResponse():valid();response.fields.customer='Original Client';
+  x.responses.push(response);await x.b.ctx.startOcr();reviewFields(x,'');x.b.ctx.applyOcrToForm();
+  for(let i=0;i<(multi?3:1);i++){assert.equal(x.value('f_client'),'');assert.equal(x.b.ctx.saveRecord(),true);}
+  assert.ok(x.b.json('state.records').every(r=>r.client===''));
+ }
+});
+
+function savePreferredEntry(x, client='Client A', processType='车缝', type='来料') {
+ x.b.run("getCustomerOptions=()=>['Client A','Client B'];getProcessTypeOptions=()=>['车缝','注塑']");
+ x.b.ctx.openAddModal();
+ for(const [id,value] of Object.entries({f_supplier:'Test Supplier',f_client:client,f_processType:processType,f_type:type,f_qty:'12'}))x.b.elements.get(id).value=value;
+ assert.equal(x.b.ctx.saveRecord(),true);
+}
+function openWithDefaults(x){x.b.ctx.openAddModal();x.b.run('_applyEntryDefaults()');return ['f_client','f_processType','f_type'].map(id=>x.value(id));}
+
+test('new-entry defaults remember only the last successfully saved metadata, not cancellation or failed saves',()=>{
+ const x=fixture();savePreferredEntry(x);
+ assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ assert.equal(x.value('f_productNo'),'');assert.equal(x.value('f_deliveryNo'),'');assert.equal(x.value('f_qty'),'');
+ x.b.elements.get('f_client').value='Client B';x.b.elements.get('f_type').value='成品';x.b.ctx.closeModalDirect();
+ assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ x.b.elements.get('f_supplier').value='Test Supplier';x.b.elements.get('f_client').value='Client B';x.b.elements.get('f_qty').value='12';x.b.setQuota(true);
+ assert.equal(x.b.ctx.saveRecord(),false);x.b.setQuota(false);assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ savePreferredEntry(x,'Client B','注塑','半成品');assert.deepEqual(openWithDefaults(x),['Client B','注塑','半成品']);
+});
+
+test('remembered choices remain scoped to the verified account and company',()=>{
+ const x=fixture();savePreferredEntry(x);
+ x.b.ctx.__QC_AUTH.user.username='another-user';assert.deepEqual(openWithDefaults(x),['','','成品']);
+ savePreferredEntry(x,'Client B','注塑','半成品');
+ x.b.ctx.__QC_AUTH.user.username='synthetic-ui-admin';assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ x.b.ctx.__QC_COMPANY='other-company';x.b.ctx.__QC_AUTH.company='other-company';assert.deepEqual(openWithDefaults(x),['','','成品']);
+ x.b.ctx.__QC_COMPANY='synthetic-company';assert.deepEqual(x.b.json('getEntryDefaults()'),{});
+ x.b.ctx.__QC_AUTH.company='synthetic-company';assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+});
+
+test('editing historical records does not replace new-entry defaults, and explicit blank choices can be remembered',()=>{
+ const x=fixture();savePreferredEntry(x);
+ x.b.ctx.openAddModal();x.b.run("editingId=state.records[0].id");
+ for(const [id,value] of Object.entries({f_supplier:'Test Supplier',f_client:'Client B',f_processType:'注塑',f_type:'半成品',f_qty:'12'}))x.b.elements.get(id).value=value;
+ assert.equal(x.b.ctx.saveRecord(),true);assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ savePreferredEntry(x,'','','成品');assert.deepEqual(openWithDefaults(x),['','','成品']);
+});
+
+test('OCR missing metadata uses remembered choices while new recognition and manual selections take priority',async()=>{
+ const x=fixture();savePreferredEntry(x);x.upload();x.responses.push(valid());await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'Client A');assert.equal(x.value('ocrType'),'来料');
+ x.upload('next');const response=valid();response.fields.customer='Client B';response.fields.type='半成品';x.responses.push(response);await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'Client B');assert.equal(x.value('ocrType'),'半成品');
+ x.b.elements.get('ocrClient').value='';x.b.elements.get('ocrType').value='成品';x.b.ctx.applyOcrToForm();
+ assert.equal(x.value('f_client'),'');assert.equal(x.value('f_type'),'成品');
+});
+
+test('corrupt or obsolete preference values cannot populate a new form',()=>{
+ const x=fixture();savePreferredEntry(x);
+ for(const raw of ['broken','null','[]',JSON.stringify({client:'Unknown',processType:'Unknown',type:'Unknown'})]){
+  x.b.run('localStorage.setItem(_entryDefaultsKey(),'+JSON.stringify(raw)+')');assert.deepEqual(openWithDefaults(x),['','','成品']);
+ }
+});
+
+test('remembered type alone cannot apply an empty preview or discard pending quantity review',()=>{
+ const x=fixture();savePreferredEntry(x);openWithDefaults(x);
+ x.b.elements.get('f_productNo').value='KEEP';
+ x.b.ctx._markOcrQuantity('待核对');x.b.ctx.clearOcr();
+ assert.equal(x.value('ocrType'),'来料');
+ assert.equal(x.b.ctx.applyOcrToForm(),false);
+ assert.equal(x.value('f_productNo'),'KEEP');
+ assert.equal(x.b.elements.get('f_qty').dataset.ocrNeedsReview,'1');
+});
+
+test('real delivery parser fallback preserves the last inspection type, explicit type overrides it',async()=>{
+ const x=fixture();savePreferredEntry(x,'Client A','车缝','半成品');
+ const server=source('server/server.js');
+ const parser=server.slice(server.indexOf('const OCR_READ_PROMPT ='),server.indexOf('/* ── 记录表列顺序'));
+ const rawText='|订单号|货号|品名|数量|单位|\n|PO-SYNTH-1|SKU001|同名合成件|100|PCS|';
+ const fields=vm.runInNewContext(parser+';parseDeliveryNote(rawText)',{rawText});
+ assert.equal(fields.items.length,1);
+ x.upload();x.responses.push({ok:true,fields,rawText});await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrType'),'半成品');x.b.ctx.applyOcrToForm();assert.equal(x.value('f_type'),'半成品');
+ const explicit=valid();explicit.fields.type='来料';
+ x.upload('explicit');x.responses.push(explicit);await x.b.ctx.startOcr();assert.equal(x.value('ocrType'),'来料');
+});
+
+
+test('reviewed dates are normalized before applying; invalid dates preserve current entry',async()=>{
+ for(const multi of [false,true]) {
+  const x=fixture();x.upload();x.responses.push(multi?selectableResponse():valid());await x.b.ctx.startOcr();
+  x.b.elements.get('f_productNo').value='KEEP';
+  x.b.elements.get('ocrDate').value='2026/12/9';x.b.elements.get('ocrInspDate').value='2026-02-30';
+  assert.equal(x.b.ctx.applyOcrToForm(),false);assert.equal(x.value('f_productNo'),'KEEP');
+  x.b.elements.get('ocrInspDate').value='2026年12月10日';x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_inspDate'),'2026-12-10');assert.equal(x.value('f_date'),'2026-12-09');
+ }
+});
+
+test('sign-out clears batch previews, images and active queues before another account can reopen the form', async () => {
+  for (const active of [false, true]) {
+    const x=fixture({backend:true,company:'dg-xingxin'});
+    for (const id of ['loginScreen','appWrapper']) x.b.elements.set(id,{style:{}});
+    x.b.ctx.renderCompanySelector=()=>{};
+    if (active) await appliedQueue(x);
+    else {
+      x.b.ctx.openAddModal(); x.upload(); await x.b.ctx.startOcr();
+      x.b.ctx.closeModalDirect();
+      assert.ok(x.value('ocrRawText'));
+    }
+    x.b.elements.get('ocrClient').value='Private A';
+    x.b.ctx.__QC_CLEAR_AUTH();
+    assert.equal(x.value('ocrRawText'),'');
+    assert.equal(x.value('ocrClient'),'');
+    assert.equal(x.preview(),'');
+    assert.equal(x.b.ctx.__qcAiResult,null);
+    assert.equal(x.b.ctx.__qcQueue,null);
+    assert.equal(x.b.ctx.__qcOcrFormContext,null);
+    assert.equal(x.b.elements.get('modalOverlay').classList.contains('show'),false);
+  }
 });

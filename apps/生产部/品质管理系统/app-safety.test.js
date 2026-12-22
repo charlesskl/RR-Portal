@@ -133,6 +133,8 @@ test('clearing OCR also clears the PO number', () => {
     },
     setVal: (id, value) => { if (value === '') cleared.push(id); },
     setText: () => {},
+    getEntryDefaults: () => ({}),
+    renderOcrCustomerOptions: () => {},
   };
   context._cancelOcrWork = loadFunction(appSource, '_cancelOcrWork', context);
   context._clearOcrPreviewFields = loadFunction(appSource, '_clearOcrPreviewFields', context);
@@ -381,4 +383,36 @@ test('decimal weight entry and the apply-recommendation button select the report
     apply();
     assert.equal(Number(elements.f_sampleQty.value), sample);
   }
+});
+
+test('single and batch customer options include usable local history even with no managed customers', () => {
+  const customerList = {}, ocrClient = { tagName: 'SELECT', value: '' };
+  const context = {
+    document: { getElementById: id => ({ customerList, ocrClient })[id] },
+    state: { records: ['ZURU','ZURU','JP','0','/','  ','A&B','<company>'].map(client => ({client})) },
+    managedNames: () => [],
+  };
+  for (const fn of ['_esc','getCustomerOptions','customerChoices','renderOcrCustomerOptions','renderCustomerDatalist'])
+    context[fn] = loadFunction(appSource, fn, context);
+  context.renderCustomerDatalist();
+  for (const el of [customerList, ocrClient]) {
+    assert.equal(el.innerHTML.match(/value="ZURU"/g).length, 1);
+    assert.match(el.innerHTML, /value="JP"/);
+    assert.match(el.innerHTML, /value="A&amp;B"/);
+    assert.match(el.innerHTML, /value="&lt;company&gt;"/);
+    assert.doesNotMatch(el.innerHTML, /value="(0|\/|  )"/);
+  }
+  context.managedNames = () => ['Registered','JP'];
+  context.renderOcrCustomerOptions('ZURU');
+  assert.equal(ocrClient.value, 'ZURU');
+  assert.match(ocrClient.innerHTML, /value="Registered"/);
+  assert.equal(ocrClient.innerHTML.match(/value="JP"/g).length, 1);
+  context.renderOcrCustomerOptions('OCR only');
+  assert.equal(ocrClient.value, 'OCR only');
+  assert.match(ocrClient.innerHTML, /value="OCR only"/);
+  context.state.records = [];
+  context.managedNames = () => [];
+  context.renderOcrCustomerOptions('');
+  assert.match(ocrClient.innerHTML, /暂无客户/);
+  assert.doesNotMatch(ocrClient.innerHTML, /ZURU|Registered|OCR only/);
 });

@@ -63,7 +63,7 @@ test('the third prompt can recover goods and retain first-pass document metadata
   const r = runtime(['宏福制品厂\n日期：26/09/23\n送货单号：DN-123456\n订单号：PO-123456', '| 订单号 | 货号 | 品名 | 数量 | 单位 |', table([goodRow])]);
   const result = await r.extract();
   assert.equal(r.calls.length, 3);
-  assert.deepEqual(plain(result.fields), { date: '2026-09-23', supplier: '宏福制品厂', deliveryNo: 'DN-123456', orderNo: 'PO-123456', type: '来料', items: [item(...goodRow)] });
+  assert.deepEqual(plain(result.fields), { date: '2026-09-23', supplier: '宏福制品厂', deliveryNo: 'DN-123456', orderNo: 'PO-123456', type: '来料', typeIsDefault: true, items: [item(...goodRow)] });
 });
 test('headerless quantities use their unit instead of a numeric PO, product code or amount', () => {
   for (const [text, productNo] of [

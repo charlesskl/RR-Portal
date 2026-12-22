@@ -78,8 +78,14 @@ function browser({ quota = false, backend = false } = {}) {
   backendListeners.forEach(handler => handler());
   vm.runInContext(source('ai-ocr.js'), ctx);
   const run = code => vm.runInContext(code, ctx), json = code => JSON.parse(run('JSON.stringify(' + code + ')'));
-  const start = () => { ctx.__qcAiResult = { common: { date: '2026-10-20', supplier: 'Test Supplier', deliveryNo: 'DN-123', orderNo: 'PO-123', type: '来料' }, items: [1,2,3].map(i => ({ productNo: 'P' + i, productName: 'Item ' + i, qty: i * 100 })) }; ctx.applyOcrToForm(); };
-  return { ctx, elements, store, messages, requests, run, json, start, setQuota: value => { quota = value; } };
+  // Direct recognition fixtures must populate the editable confirmation fields, as applyFields does.
+  const applyRecognition = () => {
+    const c=ctx.__qcAiResult?.common || {};
+    for(const [key,id] of [['date','ocrDate'],['supplier','ocrSupplier'],['deliveryNo','ocrDeliveryNo'],['type','ocrType']]) elements.get(id).value=c[key] || '';
+    return ctx.applyOcrToForm();
+  };
+  const start = () => { ctx.__qcAiResult = { common: { date: '2026-10-20', supplier: 'Test Supplier', deliveryNo: 'DN-123', orderNo: 'PO-123', type: '来料' }, items: [1,2,3].map(i => ({ productNo: 'P' + i, productName: 'Item ' + i, qty: i * 100 })) }; applyRecognition(); };
+  return { ctx, elements, store, messages, requests, run, json, start, applyRecognition, setQuota: value => { quota = value; } };
 }
 test('mixed continue and save buttons persist every queued item once and finish the queue', () => {
   const b = browser(); b.start(); b.ctx.saveRecord({ continueEntry: true });
@@ -94,7 +100,7 @@ test('the OCR queue saves each actual item PO and retains the document fallback 
     items: [{ productNo: 'P1', productName: 'Item 1', qty: 100, orderNo: 'PO-FIRST' },
       { productNo: 'P2', productName: 'Item 2', qty: 200, orderNo: 'PO-SECOND' },
       { productNo: 'P3', productName: 'Item 3', qty: 300 }] };
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   for (const expected of ['PO-FIRST', 'PO-SECOND', 'PO-DOCUMENT']) {
     assert.equal(b.elements.get('f_orderNo').value, expected);
     b.ctx.saveRecord();
@@ -107,7 +113,7 @@ test('blank OCR dates preserve the add-form default on every queued item and per
     const b = browser();
     b.ctx.__qcAiResult = { common: { date, supplier: 'Test Supplier' },
       items: [{ productNo: '0254', productName: '', qty: '8760' }, { productNo: 'C031', productName: '', qty: '2400' }] };
-    b.ctx.applyOcrToForm();
+    b.applyRecognition();
     for (let i = 0; i < 2; i++) {
       assert.equal(b.elements.get('f_date').value, '2026-10-21');
       assert.equal(b.ctx.saveRecord(), true);
@@ -120,7 +126,7 @@ test('a recognized OCR date keeps its exact day through queue saves', () => {
   const b = browser();
   b.ctx.__qcAiResult = { common: { date: '2026-10-19', supplier: 'Test Supplier' },
     items: [{ productNo: 'P1', productName: 'Item 1', qty: '100' }, { productNo: 'P2', productName: 'Item 2', qty: '200' }] };
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   for (let i = 0; i < 2; i++) {
     assert.equal(b.elements.get('f_date').value, '2026-10-19');
     assert.equal(b.ctx.saveRecord(), true);
@@ -132,7 +138,7 @@ test('fractional OCR quantities warn and cannot be truncated into a saved record
     const b = browser();
     b.ctx.__qcAiResult = { common: { date: '2026-10-20', supplier: 'Test Supplier' },
       items: [{ productNo: 'P1', productName: 'Item 1', qty, unit: 'KG' }, { productNo: 'P2', productName: 'Item 2', qty: '200' }] };
-    b.ctx.applyOcrToForm();
+    b.applyRecognition();
     assert.equal(b.messages.at(-1).type, 'error');
     assert.match(b.messages.at(-1).message, /核对单位/);
     const before = b.store.get('xingxin_qms_test_records');
@@ -160,7 +166,7 @@ test('single-item AI OCR retains the review requirement when a number input clea
     b.elements.get('ocrProductNo').value = '0254';
     b.elements.get('ocrQty').value = qty.includes('.', qty.indexOf('.') + 1) ? '' : qty;
     b.ctx.__qcAiResult = { common: { supplier: 'Test Supplier' }, items: [{ productNo: '0254', productName: '', qty }] };
-    b.ctx.applyOcrToForm();
+    b.applyRecognition();
     assert.equal(b.messages.at(-1).type, 'error');
     assert.equal(b.ctx.saveRecord(), false);
     assert.deepEqual(b.json('state.records'), []);
@@ -173,7 +179,7 @@ test('integer, blank and zero OCR quantities keep their existing save behavior',
   const b = browser();
   b.ctx.__qcAiResult = { common: { date: '2026-10-20', supplier: 'Test Supplier' },
     items: ['8760', '', '0', '8.000'].map((qty, i) => ({ productNo: 'P' + i, productName: 'Item ' + i, qty })) };
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   for (let i = 0; i < 4; i++) assert.equal(b.ctx.saveRecord(), true);
   assert.deepEqual(b.json('state.records.map(r=>r.qty)'), [8760,0,0,8]);
 });
@@ -183,7 +189,7 @@ test('flagged uncertain queue quantities cannot turn a blank into saved zero or 
     { productNo: '', productName: '待核对原行：1 PO100001 SKU001 合成零件 1000 20 1.50', qty: '', unit: '', quantityNeedsReview: true },
     { productNo: 'P2', productName: 'Item 2', qty: '100' },
   ] };
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   assert.equal(b.elements.get('f_qty').value, '');
   assert.equal(b.messages.at(-1).type, 'error');
   assert.equal(b.ctx.saveRecord(), false);
@@ -205,7 +211,7 @@ test('flagged single-item OCR clears a stale form quantity and blocks saving unt
   b.ctx.__qcAiResult = { common: { supplier: 'Test Supplier' }, items: [
     { productNo: '', productName: b.elements.get('ocrProductName').value, qty: '', unit: '', quantityNeedsReview: true },
   ] };
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   assert.equal(b.elements.get('f_qty').value, '');
   assert.equal(b.ctx.saveRecord(), false);
   assert.deepEqual(b.json('state.records'), []);
@@ -240,7 +246,7 @@ test('a fresh uncertain recognition clears previous-image metadata through the a
   b.ctx.__QC_REQUEST = async route => ({ok:true,status:200,json:async()=>route==='/api/ai/status'?{ready:true,ocrModel:'fixture-model'}:{ok:true,fields,rawText:'Synthetic raw transcript'}});
   await b.ctx.startOcr();
   for (const id of ['ocrDate','ocrProductNo','ocrOrderNo','ocrDeliveryNo','ocrQty']) assert.equal(b.elements.get(id).value,'',id);
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   for (const id of ['f_productNo','f_orderNo','f_qty']) assert.equal(b.elements.get(id).value,'',id);
   assert.equal(b.ctx.saveRecord(),false);
   assert.deepEqual(b.json('state.records'),[]);
@@ -253,7 +259,7 @@ test('the real frontend writer never posts a truncated OCR quantity and posts th
   const b = browser({ backend: true });
   b.ctx.__qcAiResult = { common: { date: '2026-10-20', supplier: 'Test Supplier' },
     items: [{ productNo: 'P1', productName: 'Item 1', qty: '8.760', unit: 'KG' }, { productNo: 'P2', productName: 'Item 2', qty: '200' }] };
-  b.ctx.applyOcrToForm();
+  b.applyRecognition();
   assert.equal(b.ctx.saveRecord(), false);
   await b.ctx.__QC_SYNC_NOW();
   assert.ok(b.requests.every(request => request.body.records.length === 0));

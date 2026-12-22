@@ -9,7 +9,7 @@ import { api, type Material, type Dictionaries } from '../api/client'
 import { purchaseItemCodes, resolvePurchaseCustoms } from '../utils/purchaseCustoms'
 import { numToChinese, poCorrectHsyNumber, poLineCurrency, poDetermineEntity, poGenContractNo, PO_ENTITY_META, type PoEntity } from '../utils/poNumber'
 import './PurchasePage.css'
-import { combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
+import { buildPurchaseContractWorkbook, downloadPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
 import PurchaseMaterialPicker from '../components/PurchaseMaterialPicker'
 import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
 import { linkPurchaseLine, matchingLineSchedules } from '../utils/purchaseScheduleLink'
@@ -173,6 +173,15 @@ interface PoForm {
   order_date?: string
   delivery_date?: string
   notes?: string
+}
+
+// 对比实际字段，空值和清空后的空字符串等价；手动改回原值不再提醒。
+function purchaseSnapshot(header: PoForm, lines: PoItem[]) {
+  const { po_no, supplier, status, order_date, delivery_date, notes } = header
+  return {
+    header: [po_no, supplier, status, order_date, delivery_date, notes].map(v => v ?? ''),
+    lines: JSON.stringify(lines),
+  }
 }
 
 const STATUS = [
@@ -402,6 +411,45 @@ export default function PurchasePage() {
     setItems(current => current.map(it => ({ ...it, has_delivery_date_override: true, delivery_date_override: date })))
   }
   const [drawerFull, setDrawerFull] = useState(false)
+  const purchaseSession = useRef(0)
+  const originalPurchase = useRef<ReturnType<typeof purchaseSnapshot> | null>(null)
+  const savingPurchase = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+
+  function closePurchase() {
+    if (savingPurchase.current) return
+    purchaseSession.current++
+    originalPurchase.current = null
+    setConfirmDiscard(false)
+    setOpening(false)
+    setEditing(null); setCreating(false); setDrawerFull(false)
+  }
+  function requestClosePurchase() {
+    if (savingPurchase.current || confirmDiscard) return
+    const saved = originalPurchase.current
+    if (saved) {
+      const current = purchaseSnapshot(form.getFieldsValue(true), items)
+      if (applyDeliveryDateAll || current.lines !== saved.lines || current.header.some((v, i) => v !== saved.header[i])) {
+        setConfirmDiscard(true)
+        return
+      }
+    }
+    closePurchase()
+  }
+  async function savePurchase() {
+    if (savingPurchase.current || opening || confirmDiscard) return
+    savingPurchase.current = true
+    setSaving(true)
+    try {
+      const saved = await save()
+      if (saved) originalPurchase.current = purchaseSnapshot(saved.header, saved.lines)
+    } finally {
+      savingPurchase.current = false
+      setSaving(false)
+    }
+  }
   const [schedRows, setSchedRows] = useState<SchedRow[]>([])
   const [productCodes, setProductCodes] = useState<string[]>([])
   const [purchaseProducts, setPurchaseProducts] = useState<PurchaseCustomerProduct[]>([])
@@ -972,9 +1020,12 @@ export default function PurchasePage() {
 
   function openCreate() {
     setApplyDeliveryDateAll(false)
+    purchaseSession.current++
     setCreating(true); setEditing({ id: 0, status: 'draft' }); setItems([]); setMergeUndo(null)
     form.resetFields()
-    setTimeout(() => form.setFieldsValue({ status: 'draft', order_date: dayjs().format('YYYY-MM-DD') }), 0)
+    const initial = { status: 'draft', order_date: dayjs().format('YYYY-MM-DD') }
+    form.setFieldsValue(initial)
+    originalPurchase.current = purchaseSnapshot(initial, [])
   }
   async function loadPurchaseMaterials(poItems: PoItem[]) {
     const ids = [...new Set(poItems.map(it => it.material_id).filter(id => id != null))]
@@ -1029,6 +1080,7 @@ export default function PurchasePage() {
   async function correctHsyNumber() {
     if (!editing?.id || creating) return
     const id = editing.id
+    const session = purchaseSession.current
     const readPlan = async () => {
       const [{ data: detail }, { data: all }, { data: dictionaries }] = await Promise.all([
         api.get<PoDetail>(`/purchase/${id}`), api.get<PoSummary[]>('/purchase'),
@@ -1069,7 +1121,10 @@ export default function PurchasePage() {
               throw new Error('订单、报关资料或可用编号已变化，请取消后重新检查')
             }
             await api.patch(`/purchase/${id}`, { po_no: plan.newNo })
+            if (purchaseSession.current !== session) { load(); return }
             form.setFieldsValue({ po_no: plan.newNo })
+            // 单独更正已保存的编号时，其他未保存的编辑仍需提醒。
+            if (originalPurchase.current) originalPurchase.current.header[0] = plan.newNo
             setEditing(current => current?.id === id ? { ...current, po_no: plan.newNo } : current)
             message.success(`编号已修改：${plan.newNo}`)
             load()
@@ -1084,30 +1139,37 @@ export default function PurchasePage() {
     }
   }
   async function openEdit(p: PoSummary) {
+    const session = ++purchaseSession.current
+    originalPurchase.current = null
+    setOpening(true)
     setApplyDeliveryDateAll(false)
     setCreating(false); setEditing(p)
     form.resetFields()
     setItems([]); setMergeUndo(null)
     try {
       const { data } = await api.get<PoDetail>(`/purchase/${p.id}`)
+      if (session !== purchaseSession.current) return
       setEditing(data)
-      form.setFieldsValue({
+      const header = {
         po_no: data.po_no, supplier: data.supplier, status: data.status,
         order_date: data.order_date ? dayjs(data.order_date).format('YYYY-MM-DD') : '',
         delivery_date: data.delivery_date ? dayjs(data.delivery_date).format('YYYY-MM-DD') : '',
         notes: data.notes,
-      })
+      }
+      form.setFieldsValue(header)
       let rawItems = Array.isArray(data.items) ? data.items : []
       // 货号库无法读取时仍可打开采购单，保留已经保存的订单原值。
       let materials = new Map<number, Material>()
       try {
         const candidates = await loadPurchaseMaterialCandidates(rawItems)
         const associated = autoLinkPurchaseMaterials(rawItems, candidates.materials, data.supplier || '', candidates.profiles)
+        if (session !== purchaseSession.current) return
         rawItems = associated.items
         materials = new Map(candidates.materials.map(m => [Number(m.id), m]))
         if (associated.linked) message.info(`已自动补齐 ${associated.linked} 行物料关联，请保存采购单`)
         if (associated.issues.length) message.warning('部分物料暂未关联，可点击“回填净重”查看逐行原因')
       } catch { message.warning('货号库暂时无法读取，保留采购单原值；请稍后重试关联') }
+      if (session !== purchaseSession.current) return
       const openedItems = rawItems.map(it => {
         const mat = it.material_id == null ? undefined : materials.get(Number(it.material_id))
         const wasLegacyUnitLayout = !it.ship_unit && !!mat?.unit_kg && it.purchase_unit === mat.unit_kg
@@ -1123,12 +1185,17 @@ export default function PurchasePage() {
           eta: it.eta || schedule?.eta || '',
         }, (data.status || 'draft') === 'draft')
       })
+      originalPurchase.current = purchaseSnapshot(header, openedItems)
       setItems(openedItems)
       if (openedItems.some((item, index) => item.purchase_qty !== rawItems[index].purchase_qty && rawItems[index].purchase_qty != null))
         message.info('未入库草稿的采购量已四舍五入为整数，请核对金额后保存')
       if (materials.size && materialChanges(openedItems, materials).length) promptMaterialSync(openedItems, materials)
     } catch (e: any) {
+      if (session !== purchaseSession.current) return
+      closePurchase()
       message.error('加载详情失败: ' + (e?.message ?? e))
+    } finally {
+      if (session === purchaseSession.current) setOpening(false)
     }
   }
   async function save() {
@@ -1197,6 +1264,7 @@ export default function PurchasePage() {
       }
       setApplyDeliveryDateAll(false)
       load()  // 后台刷新列表，不关闭抽屉
+      return { header: v, lines: saveItems }
     } catch {
       /* 拦截器已提示 */
     }
@@ -1535,7 +1603,7 @@ export default function PurchasePage() {
       const { ws, poNo, supplier } = await buildContractSheet()
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, '购销合同')
-      XLSX.writeFile(wb, `${poNo}_${supplier}_购销合同.xlsx`)
+      downloadPurchaseContractWorkbook(await buildPurchaseContractWorkbook(wb), `${poNo}_${supplier}_购销合同.xlsx`)
       message.success('已导出购销合同')
     } catch {
       message.error('导出失败，请确认订单及物料数据可读取后重试')
@@ -1547,7 +1615,6 @@ export default function PurchasePage() {
     if (!filtered.length) { message.warning('当前筛选没有可导出的采购订单'); return }
     setExportingContracts(true)
     try {
-      const XLSX = await import('xlsx-js-style')
       const contracts = []
       // 逐单加载，避免大批导出时同时请求过多物料数据；任何失败均停止导出。
       for (const summary of filtered) {
@@ -1555,7 +1622,7 @@ export default function PurchasePage() {
         contracts.push(await buildContractSheet(data))
       }
       const wb = combinePurchaseContracts(contracts)
-      XLSX.writeFile(wb, `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}.xlsx`)
+      downloadPurchaseContractWorkbook(await buildPurchaseContractWorkbook(wb), `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}.xlsx`)
       message.success(`已导出 ${contracts.length} 张订单，分为 ${wb.SheetNames.length} 个采购主体工作表`)
     } catch (error) {
       message.error(`合并导出失败，未生成文件：${error instanceof Error ? error.message : '请重试'}`)
@@ -1925,9 +1992,11 @@ export default function PurchasePage() {
         open={editing !== null}
         width={drawerFull ? '100vw' : '60vw'}
         title={creating ? '新建采购订单' : `编辑 PO — ${editing?.po_no || editing?.id}`}
-        onClose={() => { setEditing(null); setCreating(false); setDrawerFull(false) }}
+        onClose={requestClosePurchase}
+        loading={opening}
+        keyboard={!confirmDiscard && !saving}
         destroyOnClose
-        extra={
+        extra={opening ? null : saving ? <Button loading>保存中</Button> :
           <Space wrap>
             <Button onClick={() => setSchedPickerOpen(true)}>🔗 从排期选</Button>
             <Button onClick={() => setMaterialSelection({ mode: 'append' })}>📦 从物料库选择</Button>
@@ -1939,10 +2008,11 @@ export default function PurchasePage() {
             <Button onClick={backfillNetWeight}>⚖ 回填净重</Button>
             <Button onClick={exportSingle}>📤 导出本张</Button>
             <Button onClick={() => setDrawerFull(!drawerFull)}>{drawerFull ? '⤢ 退出全屏' : '⤡ 全屏'}</Button>
-            <Button type="primary" onClick={save}>💾 保存</Button>
+            <Button type="primary" onClick={savePurchase}>💾 保存</Button>
           </Space>
         }
       >
+        <div inert={saving}>
         <Form form={form} layout="vertical">
           <Row gutter={12}>
             <Col span={8}>
@@ -2050,7 +2120,13 @@ export default function PurchasePage() {
             ]}
           />
         </Card>
+        </div>
       </Drawer>
+      <Modal open={confirmDiscard && editing !== null} title="采购单有未保存的修改"
+        zIndex={2000} okText="确认放弃" cancelText="继续编辑" okButtonProps={{ danger: true }}
+        maskClosable={false} onCancel={() => setConfirmDiscard(false)} onOk={closePurchase}>
+        关闭后将丢失本次未保存的修改。要继续编辑，请返回采购单并点击保存。
+      </Modal>
 
       {materialSelection && <PurchaseMaterialPicker codes={productCodes} groups={materialGroups}
         resolveCode={resolveProductCode} generate={materialSelection.mode !== 'append'}

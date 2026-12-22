@@ -3017,11 +3017,66 @@ function getCustomerOptions() {
   return [...new Set([...managedNames('customer'), ...fromData])].sort();
 }
 
+// 两种录入共用当前公司允许保存的客户，历史占位符不作为候选。
+function customerChoices() {
+  return getCustomerOptions().filter(name =>
+    typeof name === 'string' && name.trim() && !/^(?:0|[/／—-]+)$/.test(name.trim()));
+}
 function renderCustomerDatalist() {
+  const names = customerChoices();
   const list = document.getElementById('customerList');
-  if (!list) return;
-  list.innerHTML = managedNames('customer')
-    .map(n => `<option value="${n}"></option>`).join('');
+  if (list) list.innerHTML = names
+    .map(n => `<option value="${_esc(n)}"></option>`).join('');
+  renderOcrCustomerOptions(undefined, names);
+}
+function renderOcrCustomerOptions(value, names = customerChoices()) {
+  const el = document.getElementById('ocrClient');
+  if (!el) return;
+  const current = String(value == null ? el.value || '' : value);
+  if (el.tagName === 'SELECT') {
+    // 名单之外的原始识别值仍显示供核对，不能因改用下拉框而静默丢失。
+    if (current && !names.includes(current)) names.push(current);
+    const prompt = names.length ? '请选择客户' : '暂无客户，请先在供应商&客户管理中添加';
+    el.innerHTML = `<option value="">${_esc(prompt)}</option>` + names
+      .map(n => `<option value="${_esc(n)}">${_esc(n)}</option>`).join('');
+  }
+  el.value = current;
+}
+
+
+/* 新增录入偏好仅在当前浏览器保存，按公司及已验证账号隔离。 */
+function _entryDefaultsKey() {
+  const user = getCurrentUser();
+  return user?.username ? STORAGE_PREFIX + 'entry_defaults:' + encodeURIComponent(getCompany()) + ':' + encodeURIComponent(user.username) : '';
+}
+function getEntryDefaults() {
+  const key = _entryDefaultsKey();
+  if (!key) return {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
+    const result = {};
+    if (saved.client === '' || customerChoices().includes(saved.client)) result.client = saved.client;
+    if (saved.processType === '' || getProcessTypeOptions().includes(saved.processType)) result.processType = saved.processType;
+    if (['成品','半成品','来料'].includes(saved.type)) result.type = saved.type;
+    return result;
+  } catch (e) { return {}; }
+}
+function _rememberEntryDefaults(rec) {
+  const key = _entryDefaultsKey();
+  if (!key) return;
+  try { localStorage.setItem(key, JSON.stringify({client:rec.client, processType:rec.processType, type:rec.type})); }
+  catch (e) { /* 偏好保存失败不影响已经保存的验货记录。 */ }
+}
+function _applyEntryDefaults() {
+  const defaults = getEntryDefaults();
+  if (Object.hasOwn(defaults, 'client')) setVal('f_client', defaults.client);
+  if (Object.hasOwn(defaults, 'processType')) setVal('f_processType', defaults.processType);
+  if (defaults.type) setVal('f_type', defaults.type);
+  if (!window.__qcAiResult) {
+    renderOcrCustomerOptions(defaults.client || '');
+    setVal('ocrType', defaults.type || '');
+  }
 }
 
 /* 加工类型校验池：名单 + 历史记录已用值；下拉候选只用名单，见 renderProcessTypeDatalist */
@@ -3127,6 +3182,9 @@ function _clearOcrPreviewFields() {
   ['ocrDate','ocrInspDate','ocrSupplier','ocrClient','ocrProductNo',
    'ocrProductName','ocrDeliveryNo','ocrOrderNo','ocrQty','ocrType','ocrRemark']
     .forEach(id => setVal(id, ''));
+  const defaults = getEntryDefaults();
+  renderOcrCustomerOptions(defaults.client || '');
+  setVal('ocrType', defaults.type || '');
 }
 window.__QC_OCR_IMAGE = {
   snapshot: _ocrImageSnapshot,
@@ -3838,6 +3896,7 @@ function openAddModal() {
 
   /* 初始化表单 */
   clearForm();
+  _applyEntryDefaults();
   const dateEl     = document.getElementById('f_date');
   const inspDateEl = document.getElementById('f_inspDate');
   if (dateEl)     dateEl.value     = todayStr();
@@ -5382,6 +5441,7 @@ function saveRecord(options = {}) {
     return false;
   }
   const wasEditing = editingId !== null;
+  if (!wasEditing) _rememberEntryDefaults(rec);
   if (!continueEntry) closeModalDirect();
   showToast(wasEditing ? '记录修改已在本地暂存，等待服务器同步' : '记录已在本地暂存，等待服务器同步，可继续录入', 'info');
   renderSupplierDatalist();   /* 新供应商/客户保存后立即进入下拉选项 */

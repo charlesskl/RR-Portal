@@ -79,6 +79,9 @@
 
   function setV(id, v) {
     var el = document.getElementById(id);
+    if (id === 'ocrClient' && typeof window.renderOcrCustomerOptions === 'function') {
+      window.renderOcrCustomerOptions(v); return;
+    }
     if (el && v != null) el.value = v;
   }
 
@@ -248,14 +251,17 @@
     }
     var items = Array.isArray(fields.items) ? fields.items : [];
     var first = items[0] || {};
+    var defaults = typeof window.getEntryDefaults === 'function' ? window.getEntryDefaults() : {};
+    var customer = fields.customer ? canonName('customer', fields.customer) : defaults.client || '';
+    var entryType = fields.type || defaults.type || '来料';
 
     /* 每次识别整组替换；缺失字段不能继承上一张图片的日期、货号或PO。 */
     setV('ocrDate', fields.date || '');
     setV('ocrSupplier', fields.supplier || '');
-    setV('ocrClient', fields.customer ? canonName('customer', fields.customer) : '');
+    setV('ocrClient', customer);
     setV('ocrDeliveryNo', fields.deliveryNo || '');
     setV('ocrOrderNo', first.orderNo || fields.orderNo || '');
-    setV('ocrType', fields.type || '来料');
+    setV('ocrType', entryType);
     setV('ocrProductNo', first.productNo || '');
     setV('ocrProductName', /^待核对原(?:文|行)[：:]/.test(first.productName || '') ? '' : first.productName || '');
     setV('ocrRemark', weightRemark(first) || [['型号',first.model],['颜色',first.color],['原单送货/欠数',first.deliveryBalance],['箱数',first.cartons],['原单备注',first.remark]].filter(function (pair) { return pair[1]; }).map(function (pair) { return pair[0]+'：'+pair[1]; }).join('；'));
@@ -278,10 +284,10 @@
       common: {
         date: fields.date || '',
         supplier: fields.supplier || '',
-        customer: fields.customer ? canonName('customer', fields.customer) : '',
+        customer: customer,
         deliveryNo: fields.deliveryNo || '',
         orderNo: fields.orderNo || '',
-        type: fields.type || '来料',
+        type: entryType,
       },
       items: items,
       excluded: [],

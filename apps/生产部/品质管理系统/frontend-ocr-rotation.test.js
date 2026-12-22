@@ -776,3 +776,56 @@ test('deliberately cleared customer remains blank despite historical product sug
   assert.ok(x.b.json('state.records').every(r=>r.client===''));
  }
 });
+
+function savePreferredEntry(x, client='Client A', processType='车缝', type='来料') {
+ x.b.run("getCustomerOptions=()=>['Client A','Client B'];getProcessTypeOptions=()=>['车缝','注塑']");
+ x.b.ctx.openAddModal();
+ for(const [id,value] of Object.entries({f_supplier:'Test Supplier',f_client:client,f_processType:processType,f_type:type,f_qty:'12'}))x.b.elements.get(id).value=value;
+ assert.equal(x.b.ctx.saveRecord(),true);
+}
+function openWithDefaults(x){x.b.ctx.openAddModal();x.b.run('_applyEntryDefaults()');return ['f_client','f_processType','f_type'].map(id=>x.value(id));}
+
+test('new-entry defaults remember only the last successfully saved metadata, not cancellation or failed saves',()=>{
+ const x=fixture();savePreferredEntry(x);
+ assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ assert.equal(x.value('f_productNo'),'');assert.equal(x.value('f_deliveryNo'),'');assert.equal(x.value('f_qty'),'');
+ x.b.elements.get('f_client').value='Client B';x.b.elements.get('f_type').value='成品';x.b.ctx.closeModalDirect();
+ assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ x.b.elements.get('f_supplier').value='Test Supplier';x.b.elements.get('f_client').value='Client B';x.b.elements.get('f_qty').value='12';x.b.setQuota(true);
+ assert.equal(x.b.ctx.saveRecord(),false);x.b.setQuota(false);assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ savePreferredEntry(x,'Client B','注塑','半成品');assert.deepEqual(openWithDefaults(x),['Client B','注塑','半成品']);
+});
+
+test('remembered choices remain scoped to the verified account and company',()=>{
+ const x=fixture();savePreferredEntry(x);
+ x.b.ctx.__QC_AUTH.user.username='another-user';assert.deepEqual(openWithDefaults(x),['','','成品']);
+ savePreferredEntry(x,'Client B','注塑','半成品');
+ x.b.ctx.__QC_AUTH.user.username='synthetic-ui-admin';assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ x.b.ctx.__QC_COMPANY='other-company';x.b.ctx.__QC_AUTH.company='other-company';assert.deepEqual(openWithDefaults(x),['','','成品']);
+ x.b.ctx.__QC_COMPANY='synthetic-company';assert.deepEqual(x.b.json('getEntryDefaults()'),{});
+ x.b.ctx.__QC_AUTH.company='synthetic-company';assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+});
+
+test('editing historical records does not replace new-entry defaults, and explicit blank choices can be remembered',()=>{
+ const x=fixture();savePreferredEntry(x);
+ x.b.ctx.openAddModal();x.b.run("editingId=state.records[0].id");
+ for(const [id,value] of Object.entries({f_supplier:'Test Supplier',f_client:'Client B',f_processType:'注塑',f_type:'半成品',f_qty:'12'}))x.b.elements.get(id).value=value;
+ assert.equal(x.b.ctx.saveRecord(),true);assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ savePreferredEntry(x,'','','成品');assert.deepEqual(openWithDefaults(x),['','','成品']);
+});
+
+test('OCR missing metadata uses remembered choices while new recognition and manual selections take priority',async()=>{
+ const x=fixture();savePreferredEntry(x);x.upload();x.responses.push(valid());await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'Client A');assert.equal(x.value('ocrType'),'来料');
+ x.upload('next');const response=valid();response.fields.customer='Client B';response.fields.type='半成品';x.responses.push(response);await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'Client B');assert.equal(x.value('ocrType'),'半成品');
+ x.b.elements.get('ocrClient').value='';x.b.elements.get('ocrType').value='成品';x.b.ctx.applyOcrToForm();
+ assert.equal(x.value('f_client'),'');assert.equal(x.value('f_type'),'成品');
+});
+
+test('corrupt or obsolete preference values cannot populate a new form',()=>{
+ const x=fixture();savePreferredEntry(x);
+ for(const raw of ['broken','null','[]',JSON.stringify({client:'Unknown',processType:'Unknown',type:'Unknown'})]){
+  x.b.run('localStorage.setItem(_entryDefaultsKey(),'+JSON.stringify(raw)+')');assert.deepEqual(openWithDefaults(x),['','','成品']);
+ }
+});

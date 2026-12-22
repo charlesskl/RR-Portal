@@ -2820,15 +2820,26 @@ function matchManagedName(type, raw) {
   for (const n of names) if (norm(n) === nv) return n;
   /* 2. 去掉公司后缀后相等 */
   for (const n of names) { const sn = strip(n); if (sn && sn === sv) return n; }
-  /* 3. 包含匹配（取名单中最长的命中，避免短名误匹配） */
-  let best = '';
+  /* 地名只能解释地址，不能单独证明供应商身份。 */
+  const supplierEvidence = (part, whole) => {
+    if (part.length < 2 || !whole.includes(part)) return 0;
+    const region = whole.match(/^(?:[\u4e00-\u9fff]{1,12}?(?:特别行政区|自治区|自治州|省|市|县|区|镇|乡))+/)?.[0] || '';
+    return region.includes(part) && !whole.slice(region.length).includes(part) ? 0 : part.length;
+  };
+  /* 3. 供应商按实际命中文字排名；同等证据有多个名称时保留原文。 */
+  let best = '', bestScore = 0, ambiguous = false;
   for (const n of names) {
     const nn = norm(n), sn = strip(n);
     const hit = (nn.length >= 2 && (nv.includes(nn) || nn.includes(nv)))
              || (sn.length >= 2 && sn !== sv && (sv.includes(sn) || sn.includes(sv)));
-    if (hit && n.length > best.length) best = n;
+    const score = type === 'supplier'
+      ? Math.max(supplierEvidence(nn, nv), supplierEvidence(nv, nn),
+          sn !== sv ? supplierEvidence(sn, sv) : 0, sn !== sv ? supplierEvidence(sv, sn) : 0)
+      : hit ? n.length : 0;
+    if (score > bestScore) { best = n; bestScore = score; ambiguous = false; }
+    else if (type === 'supplier' && score > 0 && score === bestScore && norm(best) !== nn) ambiguous = true;
   }
-  return best || v;
+  return ambiguous ? v : best || v;
 }
 window.matchManagedName = matchManagedName;
 function canManagePartners() { return can('managePartners'); }
@@ -3490,6 +3501,8 @@ function _clearOcrQuantityReview() {
 function applyOcrToForm() {
   const ocrDate        = document.getElementById('ocrDate')?.value || '';
   const ocrSupplier    = document.getElementById('ocrSupplier')?.value || '';
+  const ocrClient      = document.getElementById('ocrClient')?.value || '';
+  const ocrInspDate    = document.getElementById('ocrInspDate')?.value || '';
   const ocrProductNo   = document.getElementById('ocrProductNo')?.value || '';
   const ocrProductName = document.getElementById('ocrProductName')?.value || '';
   const ocrDeliveryNo  = document.getElementById('ocrDeliveryNo')?.value || '';
@@ -3497,11 +3510,11 @@ function applyOcrToForm() {
   const ocrQty         = document.getElementById('ocrQty')?.value || '';
   const ocrType        = document.getElementById('ocrType')?.value || '';
   const ocrRemark      = document.getElementById('ocrRemark')?.value || '';
-  /* f_client、f_inspDate 不写入，由用户手动填写 */
-
   /* 显式应用当前来源整组字段；空值不能沿用上一张图片已经带入的单据身份。 */
   setVal('f_date', ocrDate || todayStr());
-  setVal('f_supplier', ocrSupplier ? matchManagedName('supplier', ocrSupplier) : '');
+  setVal('f_supplier', ocrSupplier);
+  setVal('f_client', ocrClient);
+  if (ocrInspDate) setVal('f_inspDate', ocrInspDate);
   setVal('f_productNo', ocrProductNo);
   setVal('f_productName', ocrProductName);
   setVal('f_deliveryNo', ocrDeliveryNo);
@@ -3521,6 +3534,7 @@ function applyOcrToForm() {
   /* 联动：数量触发 AQL 抽样计算，货号触发产品名称联动 */
   if (ocrQty)       onQtyChange();
   if (ocrProductNo) onProductNoChange();
+  setVal('f_client', ocrClient); // 核对值优先于货号触发的历史客户联想。
 
   showToast('已将识别结果应用到单条录入，请确认后保存', 'success');
 }

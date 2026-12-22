@@ -892,7 +892,7 @@ test('a low unused random draft restores alongside another creator without autom
 
 test('normal HTML selects all matching modern creation-intent and OCR scripts without changing their load order',()=>{
   const html=source('index.html');const scripts=[...html.matchAll(/<script src="(qc-backend|app|ai-ocr)\.js\?v=([^"]+)"/g)].map(m=>[m[1],m[2]]);
-  assert.deepEqual(scripts,[['qc-backend','20261210-compact-record-draft'],['app','20261209-ocr-item-selection'],['ai-ocr','20261210-ocr-selection-visible']]);
+  assert.deepEqual(scripts,[['qc-backend','20261210-compact-record-draft'],['app','20261222-ocr-reviewed-fields'],['ai-ocr','20261222-ocr-reviewed-fields']]);
 });
 
 test('a newer volatile draft retains confirmed server defaults after its next write fails', async () => {

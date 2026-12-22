@@ -23,7 +23,7 @@ function fixture(options = {}) {
   b.json = expression => JSON.parse(b.run('JSON.stringify(' + expression + ')'));
   const config = { width: 100, height: 200, ...options };
   let serial = 0;
-  for (const id of ['ocrPreview','ocrStatus','ocrRawText','ocrItemsPreview','btnStartOcr','btnRotateOcr','btnApplyOcrToForm','btnParseOcrText']) {
+  for (const id of ['ocrClient','ocrInspDate','ocrPreview','ocrStatus','ocrRawText','ocrItemsPreview','btnStartOcr','btnRotateOcr','btnApplyOcrToForm','btnParseOcrText']) {
     const node = { src: '', value: '', style: {}, textContent: '', disabled: false,
       addEventListener(event, fn) { handlers[id + ':' + event] = fn; } };
     b.elements.set(id, node);
@@ -335,7 +335,7 @@ test('applying a new image replaces all OCR-source fields and saves none of the 
   await x.b.ctx.startOcr(); x.b.ctx.applyOcrToForm();
   assert.equal(x.b.ctx.saveRecord(),true);
   assert.deepEqual(x.b.json('state.records.map(r=>[r.productNo,r.productName,r.orderNo,r.deliveryNo,r.qty,r.date,r.remark,r.client,r.inspDate])'),
-    [['NEW','','','',34,x.b.run('todayStr()'),'','MANUAL-CLIENT','2026-10-31']]);
+    [['NEW','','','',34,x.b.run('todayStr()'),'','','2026-10-31']]);
 });
 
 async function appliedQueue(x) {
@@ -734,4 +734,45 @@ test('new recognition resets row choices and an edited source cannot be applied 
   x.b.ctx.invalidateOcrText();x.b.ctx.setAllOcrItemsIncluded(true);
   assert.equal(x.b.elements.get('btnApplyOcrToForm').disabled,true);
   assert.equal(x.b.ctx.applyOcrToForm(),false);
+});
+
+
+test('supplier matching uses the business name rather than its administrative prefix',async()=>{
+ const x=fixture();x.b.run("_savePartners([{type:'supplier',name:'邵阳'},{type:'supplier',name:'万益'}])");
+ const response=valid();response.fields.supplier='邵阳市万益塑胶制品有限公司';
+ x.upload();x.responses.push(response);await x.b.ctx.startOcr();assert.equal(x.value('ocrSupplier'),'万益');
+});
+
+function reviewFields(x, customer='sky') {
+ for(const [id,value] of Object.entries({ocrDate:'2026-12-09',ocrInspDate:'2026-12-22',ocrSupplier:'邵阳市万益塑胶制品有限公司',ocrClient:customer,ocrType:'成品',ocrDeliveryNo:'0001311'})) x.b.elements.get(id).value=value;
+ x.b.run("onProductNoChange=()=>setVal('f_client','HISTORICAL CLIENT');getSupplierOptions=()=>['邵阳市万益塑胶制品有限公司'];getCustomerOptions=()=>['sky']");
+}
+const reviewedValues=['邵阳市万益塑胶制品有限公司','sky','成品','2026-12-09','2026-12-22','0001311'];
+
+test('reviewed common fields survive applying and saving every selected row with separate PO and quantities',async()=>{
+ const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+ const original=x.b.json('__qcAiResult.common');x.b.ctx.setOcrItemIncluded(1,false);reviewFields(x);x.b.ctx.applyOcrToForm();
+ for(const sku of ['P-FIRST','P-LAST']) {
+  assert.deepEqual(['f_supplier','f_client','f_type','f_date','f_inspDate','f_deliveryNo'].map(id=>x.value(id)),reviewedValues);
+  assert.equal(x.value('f_productNo'),sku);assert.equal(x.b.ctx.saveRecord(),true);
+ }
+ assert.deepEqual(x.b.json('state.records.map(r=>[r.supplier,r.client,r.type,r.date,r.inspDate,r.deliveryNo])'),[reviewedValues,reviewedValues]);
+ assert.deepEqual(x.b.json('state.records.map(r=>[r.productNo,r.orderNo,r.qty])'),[['P-FIRST','PO-FIRST',100],['P-LAST','PO-LAST',300]]);
+ assert.deepEqual(x.b.json('__qcAiResult.common'),original);
+});
+
+test('single apply reads a newly entered customer and preserves the reviewed supplier and type',async()=>{
+ const x=fixture();x.upload();x.responses.push(valid());await x.b.ctx.startOcr();
+ x.b.run("_savePartners([{type:'supplier',name:'邵阳'},{type:'supplier',name:'万益'}])");reviewFields(x);x.b.ctx.applyOcrToForm();
+ assert.deepEqual(['f_supplier','f_client','f_type','f_date','f_inspDate','f_deliveryNo'].map(id=>x.value(id)),reviewedValues);
+ assert.equal(x.b.ctx.saveRecord(),true);
+});
+
+test('deliberately cleared customer remains blank despite historical product suggestions for single and queued rows',async()=>{
+ for(const multi of [false,true]) {
+  const x=fixture();x.upload();const response=multi?selectableResponse():valid();response.fields.customer='Original Client';
+  x.responses.push(response);await x.b.ctx.startOcr();reviewFields(x,'');x.b.ctx.applyOcrToForm();
+  for(let i=0;i<(multi?3:1);i++){assert.equal(x.value('f_client'),'');assert.equal(x.b.ctx.saveRecord(),true);}
+  assert.ok(x.b.json('state.records').every(r=>r.client===''));
+ }
 });

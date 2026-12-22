@@ -401,6 +401,16 @@
       .finally(function () { endOperation(op); });
   }
 
+  // 应用时快照人工核对值；货号、PO 和数量仍由各明细行提供。
+  function reviewedCommon(result) {
+    var common = Object.assign({}, result && result.common);
+    [['date','ocrDate'],['inspDate','ocrInspDate'],['supplier','ocrSupplier'],['customer','ocrClient'],['deliveryNo','ocrDeliveryNo'],['type','ocrType']].forEach(function (pair) {
+      var input = document.getElementById(pair[1]);
+      if (input) common[pair[0]] = input.value;
+    });
+    return common;
+  }
+
   function loadQueueItem(q) {
     if (!q || q.idx >= q.items.length) return;
     if (!canSaveOcr(q.context)) return false;
@@ -411,8 +421,9 @@
     /* 公共日期为空时回退今天（openAddModal 的默认值），不要把今天清成空 */
     var date = String(c.date || '').trim();
     if (date) setV('f_date', date);
+    if (c.inspDate) setV('f_inspDate', c.inspDate);
     setV('f_supplier', c.supplier || '');
-    if (c.customer) setV('f_client', c.customer);
+    setV('f_client', c.customer || '');
     setV('f_deliveryNo', c.deliveryNo || '');
     setV('f_orderNo', it.orderNo || c.orderNo || '');   /* 多 PO 单：用本条自己的 PO 号 */
     window.__qcOcrOrderReview = it.orderNoNeedsReview ? {source:String(it.orderNo || '')} : null;
@@ -424,6 +435,7 @@
     if (typeof window._markOcrQuantity === 'function') window._markOcrQuantity(it.quantityNeedsReview && !it.weightQuantity ? '待核对' : it.qty, it.unit, it.weightQuantity === true);
     if (typeof window.onQtyChange === 'function') window.onQtyChange();
     if (typeof window.onProductNoChange === 'function') window.onProductNoChange();
+    setV('f_client', c.customer || '');
     setT('modalTitle', '新增验货记录（第 ' + (q.idx + 1) + '/' + q.items.length + ' 条）');
   }
 
@@ -537,14 +549,10 @@
           var input = document.getElementById(id);
           return !input || !String(input.value || '').trim();
         })) { toast('尚无可应用的识别结果，请先识别或填写核对字段', 'info'); return false; }
-        if (items.length > 1) return startQueue(r.common, items);
+        if (items.length > 1) return startQueue(reviewedCommon(r), items);
         var ret = origApply.apply(this, arguments);
         window.__qcOcrOrderReview = items[0] && items[0].orderNoNeedsReview ? {source:String(items[0].orderNo || '')} : null;
         window.__qcOcrFormContext = actorContext();
-        if (r && r.common && r.common.customer) {
-          var previewClient = document.getElementById('ocrClient');
-          setV('f_client', previewClient ? previewClient.value : r.common.customer);
-        }
         /* number 输入可能把多点原文清空，仍以原识别值标记待人工核对。 */
         if (items.length === 1 && typeof window._markOcrQuantity === 'function') {
           var quantity = items[0].quantityNeedsReview && !items[0].weightQuantity ? '待核对' : items[0].qty;

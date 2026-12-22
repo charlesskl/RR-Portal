@@ -97,6 +97,11 @@ public class PermissionPackagesController(AppDbContext db) : ControllerBase
             return BadRequest(new { error = "此包包含原系统管理员权限，需要明确确认" });
 
         var actorId = ActorId;
+        // 两名管理员同时给对方降权时，按固定顺序锁定双方，再使用最新权限判断。
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT "Id" FROM "Users" WHERE "Id" IN ({actorId}, {request.UserId}) ORDER BY "Id" FOR UPDATE
+            """, ct);
         var changes = await db.Users.Where(u => u.Id == request.UserId && u.IsActive &&
                 u.Userbqrpower == request.ExpectedRead && u.Usereditpower == request.ExpectedEdit &&
                 db.Users.Any(actor => actor.Id == actorId && actor.IsActive &&
@@ -104,6 +109,7 @@ public class PermissionPackagesController(AppDbContext db) : ControllerBase
             .ExecuteUpdateAsync(update => update.SetProperty(u => u.Userbqrpower, package.Read)
                 .SetProperty(u => u.Usereditpower, package.Edit), ct);
         if (changes != 1) return Conflict(new { error = "账号状态或权限已经变化，请刷新后重试" });
+        await tx.CommitAsync(ct);
         return Ok(new { request.UserId, PackageId = package.Id });
     }
 }

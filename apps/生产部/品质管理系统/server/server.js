@@ -295,7 +295,7 @@ function _normalizeOcrDeliveryRows(source, splitRow) {
 
 /* ── 送货单 OCR 文本 → 结构化字段（确定性解析，不依赖模型指令遵循）── */
 function parseDeliveryNote(text, options = {}) {
-  const fields = { date: '', supplier: '', deliveryNo: '', orderNo: '', type: '来料', items: [] };
+  const fields = { date: '', supplier: '', deliveryNo: '', orderNo: '', type: '来料', typeIsDefault: true, items: [] };
   let rawText = String(text || '');
   if (options.truncated) {
     fields.manualReviewRequired = true;
@@ -1262,7 +1262,7 @@ async function aiVisionExtract(dataUrl) {
     const grounding = truncated ? null : _parseGrounding(content);
     let needRotate = grounding && !grounding.invalid ? grounding.angle : 0;
     const fields = needRotate
-      ? { date: '', supplier: '', deliveryNo: '', orderNo: '', type: '来料', items: [] }
+      ? { date: '', supplier: '', deliveryNo: '', orderNo: '', type: '来料', typeIsDefault: true, items: [] }
       : parseDeliveryNote(content, { truncated });
     /* 分栏乱序特征（品名块/数量块对不上）：即使模型没给角度也让客户端转正试试 */
     if (!needRotate && !grounding && fields.columnScrambled) needRotate = 90;

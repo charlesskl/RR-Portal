@@ -432,6 +432,11 @@ async function logout() {
 
 /* ── 显示 / 隐藏登录页 ── */
 function _showLogin() {
+  // 同一次登录关窗时可保留核对内容，退出或会话失效时不可留给下一个账号。
+  if (document.getElementById('modalOverlay')) {
+    closeModalDirect();
+    clearOcr();
+  }
   if (typeof closeQAApplication === 'function') closeQAApplication(true);
   if (typeof closeSupplierDetails === 'function') closeSupplierDetails(false);
   document.getElementById('loginScreen').style.display  = 'flex';
@@ -2819,7 +2824,11 @@ function matchManagedName(type, raw) {
   /* 1. 完全相等 */
   for (const n of names) if (norm(n) === nv) return n;
   /* 2. 去掉公司后缀后相等 */
-  for (const n of names) { const sn = strip(n); if (sn && sn === sv) return n; }
+  const suffixMatches = sv ? names.filter(n => strip(n) === sv) : [];
+  if (suffixMatches.length) {
+    if (type === 'supplier' && new Set(suffixMatches.map(norm)).size > 1) return v;
+    return suffixMatches[0];
+  }
   /* 地名只能解释地址，不能单独证明供应商身份。 */
   const supplierEvidence = (part, whole) => {
     if (part.length < 2 || !whole.includes(part)) return 0;

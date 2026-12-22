@@ -19,3 +19,11 @@ test('exact, suffix and customer matching remain compatible',()=>{
  assert.equal(match(['ABC-Ltd'],' abc ltd '),'ABC-Ltd');assert.equal(match(['万益有限公司'],'万益公司'),'万益有限公司');
  assert.equal(match(['邵阳','万益'],'邵阳市万益塑胶制品有限公司','customer'),'邵阳');
 });
+
+test('equally plausible supplier suffix matches keep the unconfirmed original name',()=>{
+ const suppliers=['万益有限公司','万益厂'];
+ for(const names of [suppliers, suppliers.slice().reverse()]) {
+  assert.equal(match(names,'万益'),'万益');
+  assert.equal(match(names,'万益厂'),'万益厂');
+ }
+});

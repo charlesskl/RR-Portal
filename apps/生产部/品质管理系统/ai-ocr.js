@@ -253,7 +253,8 @@
     var first = items[0] || {};
     var defaults = typeof window.getEntryDefaults === 'function' ? window.getEntryDefaults() : {};
     var customer = fields.customer ? canonName('customer', fields.customer) : defaults.client || '';
-    var entryType = fields.type || defaults.type || '来料';
+    // 送货单没有标明类型时，后端保留兼容旧页面的“来料”默认值。
+    var entryType = (!fields.typeIsDefault && fields.type) || defaults.type || '来料';
 
     /* 每次识别整组替换；缺失字段不能继承上一张图片的日期、货号或PO。 */
     setV('ocrDate', fields.date || '');
@@ -407,6 +408,25 @@
       .finally(function () { endOperation(op); });
   }
 
+  // 核对区是文本框，录入区是日期控件。先校验，避免浏览器清空日期后保存为其他日期。
+  function checkReviewedDates() {
+    return ['ocrDate', 'ocrInspDate'].every(function (id) {
+      var input = document.getElementById(id);
+      if (!input || !input.value.trim()) return true;
+      var raw = input.value.trim();
+      var iso = /^\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}\s*[日号]?$/.test(raw)
+        ? normalizeOcrDate(raw) : '';
+      var date = new Date(iso + 'T00:00:00Z');
+      if (!iso || !Number(iso.slice(0,4)) || isNaN(date.getTime()) || date.toISOString().slice(0,10) !== iso) {
+        toast('请核对' + (id === 'ocrDate' ? '来货日期' : '检验日期') + '，例如 2026-12-09', 'error');
+        if (input.focus) input.focus();
+        return false;
+      }
+      input.value = iso;
+      return true;
+    });
+  }
+
   // 应用时快照人工核对值；货号、PO 和数量仍由各明细行提供。
   function reviewedCommon(result) {
     var common = Object.assign({}, result && result.common);
@@ -551,10 +571,12 @@
         var r = window.__qcAiResult;
         var items = selectedOcrItems(r);
         if (r && r.items && r.items.length && !items.length) { toast('请至少勾选一条需要录入的货品', 'info'); return false; }
-        if (!r && ['ocrDate','ocrSupplier','ocrProductNo','ocrProductName','ocrDeliveryNo','ocrOrderNo','ocrQty','ocrType','ocrRemark'].every(function (id) {
+        // 客户和类型可能来自录入偏好，不能仅凭默认值清空正在填写的单条记录。
+        if (!r && ['ocrDate','ocrSupplier','ocrProductNo','ocrProductName','ocrDeliveryNo','ocrOrderNo','ocrQty','ocrRemark'].every(function (id) {
           var input = document.getElementById(id);
           return !input || !String(input.value || '').trim();
         })) { toast('尚无可应用的识别结果，请先识别或填写核对字段', 'info'); return false; }
+        if (!checkReviewedDates()) return false;
         if (items.length > 1) return startQueue(reviewedCommon(r), items);
         var ret = origApply.apply(this, arguments);
         window.__qcOcrOrderReview = items[0] && items[0].orderNoNeedsReview ? {source:String(items[0].orderNo || '')} : null;

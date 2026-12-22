@@ -829,3 +829,61 @@ test('corrupt or obsolete preference values cannot populate a new form',()=>{
   x.b.run('localStorage.setItem(_entryDefaultsKey(),'+JSON.stringify(raw)+')');assert.deepEqual(openWithDefaults(x),['','','成品']);
  }
 });
+
+test('remembered type alone cannot apply an empty preview or discard pending quantity review',()=>{
+ const x=fixture();savePreferredEntry(x);openWithDefaults(x);
+ x.b.elements.get('f_productNo').value='KEEP';
+ x.b.ctx._markOcrQuantity('待核对');x.b.ctx.clearOcr();
+ assert.equal(x.value('ocrType'),'来料');
+ assert.equal(x.b.ctx.applyOcrToForm(),false);
+ assert.equal(x.value('f_productNo'),'KEEP');
+ assert.equal(x.b.elements.get('f_qty').dataset.ocrNeedsReview,'1');
+});
+
+test('real delivery parser fallback preserves the last inspection type, explicit type overrides it',async()=>{
+ const x=fixture();savePreferredEntry(x,'Client A','车缝','半成品');
+ const server=source('server/server.js');
+ const parser=server.slice(server.indexOf('const OCR_READ_PROMPT ='),server.indexOf('/* ── 记录表列顺序'));
+ const rawText='|订单号|货号|品名|数量|单位|\n|PO-SYNTH-1|SKU001|同名合成件|100|PCS|';
+ const fields=vm.runInNewContext(parser+';parseDeliveryNote(rawText)',{rawText});
+ assert.equal(fields.items.length,1);
+ x.upload();x.responses.push({ok:true,fields,rawText});await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrType'),'半成品');x.b.ctx.applyOcrToForm();assert.equal(x.value('f_type'),'半成品');
+ const explicit=valid();explicit.fields.type='来料';
+ x.upload('explicit');x.responses.push(explicit);await x.b.ctx.startOcr();assert.equal(x.value('ocrType'),'来料');
+});
+
+
+test('reviewed dates are normalized before applying; invalid dates preserve current entry',async()=>{
+ for(const multi of [false,true]) {
+  const x=fixture();x.upload();x.responses.push(multi?selectableResponse():valid());await x.b.ctx.startOcr();
+  x.b.elements.get('f_productNo').value='KEEP';
+  x.b.elements.get('ocrDate').value='2026/12/9';x.b.elements.get('ocrInspDate').value='2026-02-30';
+  assert.equal(x.b.ctx.applyOcrToForm(),false);assert.equal(x.value('f_productNo'),'KEEP');
+  x.b.elements.get('ocrInspDate').value='2026年12月10日';x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_inspDate'),'2026-12-10');assert.equal(x.value('f_date'),'2026-12-09');
+ }
+});
+
+test('sign-out clears batch previews, images and active queues before another account can reopen the form', async () => {
+  for (const active of [false, true]) {
+    const x=fixture({backend:true,company:'dg-xingxin'});
+    for (const id of ['loginScreen','appWrapper']) x.b.elements.set(id,{style:{}});
+    x.b.ctx.renderCompanySelector=()=>{};
+    if (active) await appliedQueue(x);
+    else {
+      x.b.ctx.openAddModal(); x.upload(); await x.b.ctx.startOcr();
+      x.b.ctx.closeModalDirect();
+      assert.ok(x.value('ocrRawText'));
+    }
+    x.b.elements.get('ocrClient').value='Private A';
+    x.b.ctx.__QC_CLEAR_AUTH();
+    assert.equal(x.value('ocrRawText'),'');
+    assert.equal(x.value('ocrClient'),'');
+    assert.equal(x.preview(),'');
+    assert.equal(x.b.ctx.__qcAiResult,null);
+    assert.equal(x.b.ctx.__qcQueue,null);
+    assert.equal(x.b.ctx.__qcOcrFormContext,null);
+    assert.equal(x.b.elements.get('modalOverlay').classList.contains('show'),false);
+  }
+});

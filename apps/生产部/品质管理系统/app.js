@@ -3011,7 +3011,7 @@ function renderSupplierDatalist() {
     .map(n => `<option value="${n}"></option>`).join('');
 }
 
-/* ── 客户 datalist ── */
+/* ── 客户候选 ── */
 const DEFAULT_CUSTOMERS = [
   'ZURU(内)','ZURU(外)','ZURU',
   'Jazwares（内）','Jazwares（外）',
@@ -3027,15 +3027,22 @@ function getCustomerOptions() {
 }
 
 // 两种录入共用当前公司允许保存的客户，历史占位符不作为候选。
+function usableEntryName(name) {
+  return typeof name === 'string' && name.trim() && !/^(?:0|[/／—-]+)$/.test(name.trim());
+}
 function customerChoices() {
-  return getCustomerOptions().filter(name =>
-    typeof name === 'string' && name.trim() && !/^(?:0|[/／—-]+)$/.test(name.trim()));
+  return getCustomerOptions().filter(usableEntryName);
+}
+function renderEntryChoices(id, names) {
+  const list = document.getElementById(id);
+  if (!list) return;
+  list.innerHTML = names.map((name, i) =>
+    `<div role="option" id="${id}-${i}">${_esc(name)}</div>`).join('') +
+    '<div role="option" aria-disabled="true" hidden>暂无匹配选项</div>';
 }
 function renderCustomerDatalist() {
   const names = customerChoices();
-  const list = document.getElementById('customerList');
-  if (list) list.innerHTML = names
-    .map(n => `<option value="${_esc(n)}"></option>`).join('');
+  renderEntryChoices('customerList', names);
   renderOcrCustomerOptions(undefined, names);
 }
 function renderOcrCustomerOptions(value, names = customerChoices()) {
@@ -3077,28 +3084,50 @@ function _rememberEntryDefaults(rec) {
   try { localStorage.setItem(key, JSON.stringify({client:rec.client, processType:rec.processType, type:rec.type})); }
   catch (e) { /* 偏好保存失败不影响已经保存的验货记录。 */ }
 }
+// 同一次新增中两个页签共享人工选择。未保存的选择不写入账号偏好。
+let _entrySelection = null;
+function currentEntrySelection() {
+  return _entrySelection && _sameOcrActor(_entrySelection.actor) ? _entrySelection.values : {};
+}
+function syncEntryChoice(id) {
+  if (editingId !== null) return;
+  const customer = id === 'f_client' || id === 'ocrClient';
+  const key = customer ? 'client' : 'type';
+  const value = getVal(id);
+  if (id === 'f_client' && value && !getCustomerOptions().includes(value)) return;
+  const choices = currentEntrySelection();
+  choices[key] = value;
+  _entrySelection = {actor:_ocrActorSnapshot(), values:choices};
+  if (id === 'f_client') renderOcrCustomerOptions(value);
+  if (id === 'f_type') setVal('ocrType', value);
+  if (id === 'ocrClient') {
+    setVal('f_client', value);
+    checkNameWhitelist('f_client', false);
+  }
+  if (id === 'ocrType') setVal('f_type', value || '来料');
+}
+function getOcrEntryChoices(recognized = {}) {
+  // 手动清空客户也算明确选择。只有未改动的字段才优先采用本次识别值。
+  return {...getEntryDefaults(), ...recognized, ...currentEntrySelection()};
+}
 function _applyEntryDefaults() {
+  _entrySelection = null;
   const defaults = getEntryDefaults();
   if (Object.hasOwn(defaults, 'client')) setVal('f_client', defaults.client);
   if (Object.hasOwn(defaults, 'processType')) setVal('f_processType', defaults.processType);
   if (defaults.type) setVal('f_type', defaults.type);
-  if (!window.__qcAiResult) {
-    renderOcrCustomerOptions(defaults.client || '');
-    setVal('ocrType', defaults.type || '');
-  }
+  renderOcrCustomerOptions(defaults.client || '');
+  setVal('ocrType', defaults.type || '');
 }
 
-/* 加工类型校验池：名单 + 历史记录已用值；下拉候选只用名单，见 renderProcessTypeDatalist */
+/* 加工类型候选和校验均使用当前公司名单及历史记录。 */
 const DEFAULT_PROCESS_TYPES = ['啤机','印刷','UV','过油','裱纸','烫金','击凸','粘盒'];
 function getProcessTypeOptions() {
   const fromData = state.records.map(r => r.processType).filter(Boolean);
   return [...new Set([...managedNames('processType'), ...fromData])].sort();
 }
 function renderProcessTypeDatalist() {
-  const list = document.getElementById('processTypeList');
-  if (!list) return;
-  list.innerHTML = managedNames('processType')
-    .map(n => `<option value="${n}"></option>`).join('');
+  renderEntryChoices('processTypeList', getProcessTypeOptions().filter(usableEntryName));
 }
 
 /* ── 录入即时校验：供应商/客户/加工类型输入名单外名称时立即提示，不等保存 ── */
@@ -3111,12 +3140,13 @@ function checkNameWhitelist(fieldId, withToast) {
   const cfg = _NAME_CHECK_FIELDS[fieldId];
   const inp = document.getElementById(fieldId);
   if (!cfg || !inp) return true;
-  let hint = inp.parentElement.querySelector('.name-warn');
+  const group = inp.closest('.form-group') || inp.parentElement;
+  let hint = group.querySelector('.name-warn');
   if (!hint) {
     hint = document.createElement('div');
     hint.className = 'name-warn';
     hint.style.cssText = 'color:var(--red);font-size:11px;margin-top:4px;display:none';
-    inp.parentElement.appendChild(hint);
+    group.appendChild(hint);
   }
   const v   = (inp.value || '').trim();
   const bad = v && !cfg.opts().includes(v);
@@ -3128,11 +3158,78 @@ function checkNameWhitelist(fieldId, withToast) {
   }
   return !bad;
 }
+// 已填值只标记当前项。用户实际输入后才按关键字过滤，重新点击恢复完整名单。
+function bindEntryChoices(input, list) {
+  let active = null;
+  function highlight(option) {
+    active?.classList.remove('active');
+    active = option;
+    if (!active) return input.removeAttribute('aria-activedescendant');
+    active.classList.add('active');
+    input.setAttribute('aria-activedescendant', active.id);
+    active.scrollIntoView({block:'nearest'});
+  }
+  function close() {
+    highlight(null);
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+  }
+  function show(query = '') {
+    highlight(null);
+    const filter = query.trim().toLowerCase();
+    let count = 0;
+    for (const item of list.querySelectorAll('[role="option"]:not([aria-disabled])')) {
+      item.hidden = !item.textContent.toLowerCase().includes(filter);
+      item.setAttribute('aria-selected', String(item.textContent === input.value));
+      if (!item.hidden) count++;
+    }
+    list.lastElementChild.hidden = count > 0;
+    list.hidden = false;
+    list.scrollTop = 0;
+    input.setAttribute('aria-expanded', 'true');
+  }
+  function choose(item) {
+    input.value = item.textContent;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+    input.dispatchEvent(new Event('change', {bubbles:true}));
+    close();
+  }
+  input.addEventListener('focus', () => show());
+  input.addEventListener('click', () => show());
+  input.addEventListener('input', () => show(input.value));
+  input.addEventListener('blur', close);
+  list.addEventListener('mousedown', e => e.preventDefault());
+  list.addEventListener('click', e => {
+    const item = e.target.closest('[role="option"]:not([aria-disabled])');
+    if (item) choose(item);
+  });
+  input.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) show();
+      const options = [...list.querySelectorAll('[role="option"]:not([hidden]):not([aria-disabled])')];
+      if (!options.length) return;
+      const index = options.indexOf(active);
+      const next = e.key === 'ArrowDown' ? index + 1 : index <= 0 ? options.length - 1 : index - 1;
+      highlight(options[next % options.length]);
+    } else if (e.key === 'Enter' && active) {
+      e.preventDefault();
+      choose(active);
+    } else if (e.key === 'Escape' && !list.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  });
+}
 function bindNameWhitelistCheck() {
   Object.keys(_NAME_CHECK_FIELDS).forEach(id => {
     const inp = document.getElementById(id);
     if (!inp || inp.dataset.nameCheckBound) return;
     inp.dataset.nameCheckBound = '1';
+    const list = document.getElementById(inp.getAttribute('aria-controls'));
+    if (list) bindEntryChoices(inp, list);
     inp.addEventListener('input',  () => checkNameWhitelist(id, false));
     inp.addEventListener('change', () => checkNameWhitelist(id, true));
   });
@@ -3191,7 +3288,7 @@ function _clearOcrPreviewFields() {
   ['ocrDate','ocrInspDate','ocrSupplier','ocrClient','ocrProductNo',
    'ocrProductName','ocrDeliveryNo','ocrOrderNo','ocrQty','ocrType','ocrRemark']
     .forEach(id => setVal(id, ''));
-  const defaults = getEntryDefaults();
+  const defaults = getOcrEntryChoices();
   renderOcrCustomerOptions(defaults.client || '');
   setVal('ocrType', defaults.type || '');
 }
@@ -3532,7 +3629,8 @@ function extractFieldsFromOcrText(text) {
   if (orderNo && !isPhoneNumberLike(orderNo)) setVal('ocrOrderNo', orderNo);
 
   /* 类型：文本包含"来料/原料/物料/配件/包材"，或已识别到货号+数量+PCS的送货单明细，则设为"来料" */
-  if (/来料|原料|物料|配件|包材/.test(text) || (productNo && qty)) {
+  if (!Object.hasOwn(currentEntrySelection(), 'type') &&
+      (/来料|原料|物料|配件|包材/.test(text) || (productNo && qty))) {
     setVal('ocrType', '来料');
   }
 }
@@ -4066,7 +4164,10 @@ function onProductNoChange() {
   }
 
   /* 客户联想 */
-  if (clientEl && !clientEl.value && no) {
+  // 批量逐条打开会重置表单，已核对的空客户不能被货号联想重新填上。
+  const keepClientBlank = editingId === null &&
+    (currentEntrySelection().client === '' || window.__qcQueue?.common?.customer === '');
+  if (clientEl && !clientEl.value && no && !keepClientBlank) {
     const client = getClientByProductNo(no);
     if (client) clientEl.value = client;
   }
@@ -5115,6 +5216,7 @@ function calcRate() {
 
 function closeModal(e) { if (e.target === document.getElementById('modalOverlay')) closeModalDirect(); }
 function closeModalDirect() {
+  _entrySelection = null;
   _cancelOcrWork();
   document.getElementById('modalOverlay').classList.remove('show');
   editingId = null;
@@ -5450,7 +5552,11 @@ function saveRecord(options = {}) {
     return false;
   }
   const wasEditing = editingId !== null;
-  if (!wasEditing) _rememberEntryDefaults(rec);
+  if (!wasEditing) {
+    _rememberEntryDefaults(rec);
+    renderOcrCustomerOptions(rec.client);
+    setVal('ocrType', rec.type);
+  }
   if (!continueEntry) closeModalDirect();
   showToast(wasEditing ? '记录修改已在本地暂存，等待服务器同步' : '记录已在本地暂存，等待服务器同步，可继续录入', 'info');
   renderSupplierDatalist();   /* 新供应商/客户保存后立即进入下拉选项 */

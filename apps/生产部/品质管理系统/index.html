@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>兴信 QMS · 品质管理系统</title>
   <!-- 前端库本地自带于 vendor/（#215），触发 qc 重建（#216 修部署映射） -->
-  <link rel="stylesheet" href="style.css?v=20261216-qa-report-number-space" />
+  <link rel="stylesheet" href="style.css?v=20261223-batch-choices" />
   <link rel="stylesheet" href="mobile.css" /><!-- 移动端适配，必须在 style.css 之后 -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
@@ -753,14 +753,20 @@
             <datalist id="supplierList"></datalist>
           </div>
           <div class="form-group">
-            <label>客户</label>
-            <input type="text" id="f_client" list="customerList" placeholder="如：ZURU、Goliath" autocomplete="off" />
-            <datalist id="customerList"></datalist>
+            <label for="f_client">客户</label>
+            <div class="entry-choice">
+              <input type="text" id="f_client" onchange="syncEntryChoice(this.id)" role="combobox" aria-controls="customerList" aria-expanded="false"
+                     aria-autocomplete="list" placeholder="如：ZURU、Goliath" autocomplete="off" />
+              <div id="customerList" role="listbox" aria-label="客户" hidden></div>
+            </div>
           </div>
           <div class="form-group">
-            <label>加工类型</label>
-            <input type="text" id="f_processType" list="processTypeList" placeholder="如：啤机、印刷、UV" autocomplete="off" />
-            <datalist id="processTypeList"></datalist>
+            <label for="f_processType">加工类型</label>
+            <div class="entry-choice">
+              <input type="text" id="f_processType" role="combobox" aria-controls="processTypeList" aria-expanded="false"
+                     aria-autocomplete="list" placeholder="如：啤机、印刷、UV" autocomplete="off" />
+              <div id="processTypeList" role="listbox" aria-label="加工类型" hidden></div>
+            </div>
           </div>
           <div class="form-group">
             <label>货号</label>
@@ -781,7 +787,7 @@
           </div>
           <div class="form-group">
             <label>类型</label>
-            <select id="f_type" onchange="onTypeChange()">
+            <select id="f_type" onchange="syncEntryChoice(this.id);onTypeChange()">
               <option>成品</option>
               <option>半成品</option>
               <option>来料</option>
@@ -937,13 +943,13 @@
           <div><label class="form-label">来货日期</label><input type="text" id="ocrDate" class="form-input"/></div>
           <div><label class="form-label">检验日期</label><input type="text" id="ocrInspDate" class="form-input"/></div>
           <div><label class="form-label">供应商</label><input type="text" id="ocrSupplier" class="form-input"/></div>
-          <div><label class="form-label">客户</label><select id="ocrClient" class="form-input"><option value="">请选择客户</option></select></div>
+          <div><label class="form-label">客户</label><select id="ocrClient" class="form-input" onchange="syncEntryChoice(this.id)"><option value="">请选择客户</option></select></div>
           <div><label class="form-label">货号</label><input type="text" id="ocrProductNo" class="form-input"/></div>
           <div><label class="form-label">物料名称</label><input type="text" id="ocrProductName" class="form-input"/></div>
           <div><label class="form-label">送货单号</label><input type="text" id="ocrDeliveryNo" class="form-input"/></div>
           <div><label class="form-label">PO号</label><input type="text" id="ocrOrderNo" class="form-input"/></div>
           <div><label class="form-label">来货数量</label><input type="text" id="ocrQty" class="form-input"/></div>
-          <div><label class="form-label">类型</label><select id="ocrType" class="form-input"><option value="">请选择类型</option><option value="成品">成品</option><option value="半成品">半成品</option><option value="来料">来料</option></select></div>
+          <div><label class="form-label">类型</label><select id="ocrType" class="form-input" onchange="syncEntryChoice(this.id)"><option value="">请选择类型</option><option value="成品">成品</option><option value="半成品">半成品</option><option value="来料">来料</option></select></div>
           <div style="grid-column:1/-1"><label class="form-label">备注</label><input type="text" id="ocrRemark" class="form-input"/></div>
         </div>
 
@@ -973,8 +979,8 @@
 <script src="report_export.js"></script>
 <script src="qa-application.js?v=20261216-blank-report-number"></script>
 <script src="qc-backend.js?v=20261210-compact-record-draft"></script><!-- 后端同步层：必须在 app.js 之前 -->
-<script src="app.js?v=20261222-customer-options-2"></script>
-<script src="ai-ocr.js?v=20261222-entry-defaults-2"></script><!-- AI(百炼)识别，劫持 startOcr -->
+<script src="app.js?v=20261223-shared-choices"></script>
+<script src="ai-ocr.js?v=20261223-shared-choices"></script><!-- AI(百炼)识别，劫持 startOcr -->
 <script src="mobile.js"></script><!-- 移动端侧栏抽屉交互 -->
 <script>
 /* 切换系统下拉：点击页面其它位置时收起 */

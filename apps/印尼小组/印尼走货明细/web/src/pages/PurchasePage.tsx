@@ -347,12 +347,12 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
     if (!overwrite && Number(it.price) > 0) return it
     const matName = (it.material_name ?? '').trim()
       || ((it.notes ?? '').split('·')[1]?.replace(/\(.*\)/, '').trim() ?? '')
-    // Auto-pricing a new order must keep the selected line currency.
+    // 手动套价可覆盖单价，但不能用其他币种的报价改变采购单币种。
     const lineCurrency = normalizeToolCurrency(it.currency || '')
     const normalizedName = normalizeMaterial(matName)
     const normalizedSpec = normalizeMaterial(it.spec)
     const nameGroup = quotes.filter(q => {
-      if (!overwrite && it.currency && (!lineCurrency || normalizeToolCurrency(q.currency || '¥') !== lineCurrency)) return false
+      if (it.currency && (!lineCurrency || normalizeToolCurrency(q.currency || '¥') !== lineCurrency)) return false
       const quoteName = normalizeMaterial(q.matName)
       return (q.supplier ?? '').trim() === normalizedSupplier
         && !!quoteName
@@ -369,13 +369,21 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
     ]
     const sameGroup = codeGroups.find(group => group.length > 0)
     if (!sameGroup) return it
-    const qty = it.purchase_qty ?? it.qty ?? 0
-    sameGroup.sort((a, b) => (Number(a.minQty) || 0) - (Number(b.minQty) || 0))
-    let pick = sameGroup[0]
-    for (const q of sameGroup) if ((Number(q.minQty) || 0) <= qty) pick = q
-    if (!Number.isFinite(Number(pick.unitPrice)) || Number(pick.unitPrice) <= 0) return it
+    const qty = Number(it.purchase_qty ?? it.qty ?? 0)
+    if (!Number.isFinite(qty) || qty <= 0) return it
+    // 未达到该组的起订量时保留原值，不能默认使用第一档价格。
+    let pick: QuoteRow | undefined
+    let bestMin = -1
+    for (const q of sameGroup) {
+      const min = Number(q.minQty ?? 0)
+      if (min >= 0 && min <= qty && min >= bestMin) {
+        pick = q
+        bestMin = min
+      }
+    }
+    if (!pick || !Number.isFinite(Number(pick.unitPrice)) || Number(pick.unitPrice) <= 0) return it
     hit++
-    return { ...it, price: Number(pick.unitPrice), currency: (!overwrite && it.currency) || pick.currency || it.currency }
+    return { ...it, price: Number(pick.unitPrice), currency: it.currency || pick.currency }
   })
   return { items, hit }
 }

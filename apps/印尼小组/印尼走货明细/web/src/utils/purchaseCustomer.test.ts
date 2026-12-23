@@ -49,7 +49,7 @@ function harness(schedules = [spin, tomy], mode = 'generate') {
     form: { getFieldValue: (key: string) => key === 'supplier' ? 'Same Supplier' : 'IRRIHS0405' },
     setItems, setMergeUndo: vi.fn(), setSchedPickerOpen: vi.fn(), setPickerSelKeys: vi.fn(),
     setMaterialSelection: vi.fn(), pickerSelKeys: schedules.map((_, i) => String(i)),
-    setEditing: vi.fn(), setCreating: vi.fn(), setDrawerFull: vi.fn(), load: vi.fn(),
+    requestClosePurchase: vi.fn(), setEditing: vi.fn(), setCreating: vi.fn(), setDrawerFull: vi.fn(), load: vi.fn(),
   })
   runInContext(executable, context)
   context.choices = materialGroups.map((group, index) => ({
@@ -361,6 +361,39 @@ describe('new draft numbering after appending selected materials', () => {
     }
     await check([otherCurrency], 0)
     await check([{ ...quote, currency: 'USD', unitPrice: 12 }, otherCurrency], 12)
+  })
+
+  it('does not convert an unnumbered USD draft into HSY by appending a material', async () => {
+    const { context, setItems, fields } = draft('Spin Master', '', true, '华胜益')
+    context.choices[0].groupKey = undefined
+    context.items = [{ product_code: spin.code, currency: 'US$', price: 2 }]
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(false)
+    expect(fields.po_no).toBe('')
+    expect(setItems).not.toHaveBeenCalled()
+  })
+
+  it('keeps the editor and reports one supplier after splitting one supplier into two schedule drafts', async () => {
+    const { context, api, message } = draft()
+    context.materialSelection.mode = 'generate'
+    context.choices.push({ ...context.choices[0], key: 'second', material: {
+      ...context.choices[0].material, id: 2, customs_company: '华胜益' } })
+    expect(await runInContext('confirmMaterials(choices)', context)).toBe(true)
+    expect(api.post).toHaveBeenCalledTimes(2)
+    expect(context.setEditing).not.toHaveBeenCalled()
+    expect(context.requestClosePurchase).toHaveBeenCalledOnce()
+    expect(message.success).toHaveBeenCalledWith(expect.objectContaining({
+      content: expect.stringContaining('2 张 PO（1 个供应商'),
+    }))
+  })
+
+  it('reserves the number of an unsaved HSY draft when ordering another batch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T03:00:00Z'))
+    const { context, api } = draft('Spin Master', '2026900203', true, '华胜益')
+    context.choices[0].groupKey = undefined
+    expect(await runInContext('generateBySupplier(choices)', context)).toBe(true)
+    expect(api.post).toHaveBeenCalledWith('/purchase', expect.objectContaining({ po_no: '2026900204' }), expect.anything())
+    expect(context.requestClosePurchase).not.toHaveBeenCalled()
   })
 
   it('splits a schedule supplier across different purchasing entities', async () => {

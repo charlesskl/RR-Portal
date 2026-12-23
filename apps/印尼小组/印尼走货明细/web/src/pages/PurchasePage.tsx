@@ -789,7 +789,8 @@ export default function PurchasePage() {
     const currentNo = String(form.getFieldValue('po_no') || '').trim()
     const entities = new Set(choices.map(choice => poDetermineEntity(supplier,
       choice.material.customs_company, materialChoiceSchedule(choice)?.source)))
-    if (entities.has('HSY') && (entities.size > 1 || (currentNo && !/^\d{10}$/.test(currentNo)))) {
+    if (entities.has('HSY') && (entities.size > 1 || (currentNo && !/^\d{10}$/.test(currentNo))
+      || items.some(item => item.currency && normalizeToolCurrency(item.currency) !== 'CNY'))) {
       message.warning('华胜益物料需使用华胜益采购单，请使用批量下单分别生成。')
       return false
     }
@@ -935,8 +936,11 @@ export default function PurchasePage() {
     } catch {
       // 报价读取失败不阻断采购单生成，生成后仍可手工套用。
     }
-    let ok = 0, fail = 0, suppliers = 0, quoteHits = 0
+    let ok = 0, fail = 0, quoteHits = 0
+    const suppliers = new Set<string>()
     const existingNos = purchaseOrderNumbers(rows)
+    const pendingNo = String(form.getFieldValue('po_no') || '').trim()
+    if (creating && pendingNo) existingNos.push(pendingNo)
     for (const { supplier, entity, lines } of buckets.values()) {
       const po_no = poGenContractNo(existingNos, entity, wcode)
       existingNos.push(po_no)
@@ -1004,7 +1008,6 @@ export default function PurchasePage() {
         notes: '',
       }))
       const priced = applyQuotePrices(items, autoQuotes, supplier, false, productCodes)
-      quoteHits += priced.hit
       try {
         await api.post('/purchase', {
           po_no, supplier,
@@ -1013,15 +1016,15 @@ export default function PurchasePage() {
           notes: `${materialSelection?.schedules?.length ? '从排期生成' : '从物料库生成'} · 货号: ${[...new Set(lines.map(l => l.sched.code))].join(', ')}`,
           items: priced.items,
         }, { skipErrorToast: true } as any)
-        ok++; suppliers++
+        ok++
+        suppliers.add(supplier)
+        quoteHits += priced.hit
       } catch { fail++ }
     }
     setSchedPickerOpen(false); setPickerSelKeys([])
-    // 从当前采购单打开批量下单时，另建采购单但保留当前未保存的编辑内容。
-    if (materialSelection?.mode !== 'append') {
-      setEditing(null); setCreating(false); setDrawerFull(false)
-    }
-    const resultText = `已生成 ${ok} 张 PO（${suppliers} 个供应商 · 总 ${matCount} 行物料 · ${codeCount} 个货号）${quoteHits ? ` · 自动导入报价 ${quoteHits} 行` : ''}${fail ? ` · 失败 ${fail}` : ''}`
+    // 排期批量下单也走原有的未保存检查，不能直接丢弃当前编辑。
+    if (materialSelection?.mode !== 'append') requestClosePurchase()
+    const resultText = `已生成 ${ok} 张 PO（${suppliers.size} 个供应商 · 总 ${matCount} 行物料 · ${codeCount} 个货号）${quoteHits ? ` · 自动导入报价 ${quoteHits} 行` : ''}${fail ? ` · 失败 ${fail}` : ''}`
     if (fail) message.warning({ key: 'generate-po-result', content: resultText })
     else message.success({ key: 'generate-po-result', content: resultText })
     load()

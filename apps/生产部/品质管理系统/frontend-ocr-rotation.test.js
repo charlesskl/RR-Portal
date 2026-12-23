@@ -953,3 +953,66 @@ test('unsaved tab choices cannot leak into other sessions, new entries or edited
  x.b.run("editingId=1;setVal('f_client','Client B');syncEntryChoice('f_client')");
  assert.equal(x.value('ocrClient'),'Client A');
 });
+
+function withRealQueueDefaults(x) {
+  const open = x.b.ctx.openAddModal;
+  x.b.ctx.openAddModal = () => { open(); x.b.ctx._applyEntryDefaults(); };
+}
+
+test('the first selected line keeps the current process instead of restoring an old preference', async () => {
+  const x = fixture();
+  savePreferredEntry(x);
+  withRealQueueDefaults(x);
+  for (const process of ['注塑', '']) {
+    x.b.ctx.openAddModal();
+    assert.equal(x.value('f_processType'), '车缝');
+    x.b.elements.get('f_processType').value = process;
+    x.upload();
+    x.responses.push(selectableResponse());
+    await x.b.ctx.startOcr();
+    x.b.ctx.applyOcrToForm();
+    assert.equal(x.value('f_processType'), process);
+    assert.equal(x.b.json('getEntryDefaults().processType'), '车缝');
+    x.b.ctx.closeModalDirect();
+  }
+});
+
+test('a reviewed blank customer stays blank when changing type on the first and following lines', async () => {
+  const x = fixture();
+  savePreferredEntry(x);
+  withRealQueueDefaults(x);
+  x.b.ctx.openAddModal();
+  x.b.run('checkNameWhitelist=()=>true;getClientByProductNo=()=>"Client B";getMaterialNamesByProductNo=()=>[]');
+  const body = source('app.js').match(/function onProductNoChange\(\) \{[\s\S]*?\n\}/)[0];
+  x.b.run(body);
+  x.upload();
+  x.responses.push(selectableResponse());
+  await x.b.ctx.startOcr();
+  x.b.elements.get('ocrClient').value = '';
+  x.b.ctx.syncEntryChoice('ocrClient');
+  x.b.ctx.applyOcrToForm();
+  for (const type of ['成品', '半成品']) {
+    x.b.elements.get('f_type').value = type;
+    x.b.ctx.syncEntryChoice('f_type');
+    x.b.ctx.onTypeChange();
+    assert.equal(x.value('f_client'), '');
+    assert.equal(x.value('ocrClient'), '');
+    assert.equal(x.b.ctx.saveRecord(), true);
+  }
+});
+
+test('a cleared type uses the same incoming-material fallback for one or many reviewed lines', async () => {
+  const x = fixture();
+  savePreferredEntry(x, 'Client A', '车缝', '半成品');
+  withRealQueueDefaults(x);
+  x.b.ctx.openAddModal();
+  x.upload();
+  x.responses.push(selectableResponse());
+  await x.b.ctx.startOcr();
+  x.b.elements.get('ocrType').value = '';
+  x.b.ctx.syncEntryChoice('ocrType');
+  assert.equal(x.value('f_type'), '来料');
+  x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_type'), '来料');
+  assert.equal(x.value('ocrType'), '来料');
+});

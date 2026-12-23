@@ -4164,7 +4164,10 @@ function onProductNoChange() {
   }
 
   /* 客户联想 */
-  if (clientEl && !clientEl.value && no && (editingId !== null || currentEntrySelection().client !== '')) {
+  // 批量逐条打开会重置表单，已核对的空客户不能被货号联想重新填上。
+  const keepClientBlank = editingId === null &&
+    (currentEntrySelection().client === '' || window.__qcQueue?.common?.customer === '');
+  if (clientEl && !clientEl.value && no && !keepClientBlank) {
     const client = getClientByProductNo(no);
     if (client) clientEl.value = client;
   }

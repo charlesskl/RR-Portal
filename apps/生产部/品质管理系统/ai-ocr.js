@@ -437,6 +437,9 @@
       var input = document.getElementById(pair[1]);
       if (input) common[pair[0]] = input.value;
     });
+    // 打开首条明细会重建表单，先保留本次选择的加工类型，包括主动清空。
+    common.processType = getVal('f_processType');
+    common.type = common.type || '来料'; // 与单条 applyOcrToForm 的空类型处理一致
     return common;
   }
 
@@ -465,7 +468,7 @@
     if (typeof window.onQtyChange === 'function') window.onQtyChange();
     if (typeof window.onProductNoChange === 'function') window.onProductNoChange();
     setV('f_client', c.customer || '');
-    if (q.idx > 0) setV('f_processType', c.processType);
+    setV('f_processType', c.processType);
     setV('ocrClient', c.customer || '');
     setV('ocrType', c.type || '');
     setT('modalTitle', '新增验货记录（第 ' + (q.idx + 1) + '/' + q.items.length + ' 条）');

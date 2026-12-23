@@ -334,7 +334,7 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
   const normalizedSupplier = supplier.trim()
   if (!normalizedSupplier) return { items: sourceItems, hit }
   const normalizeCode = (value: unknown) => String(value ?? '').trim().toUpperCase()
-  const normalizeSpec = (value: unknown) => String(value ?? '')
+  const normalizeMaterial = (value: unknown) => String(value ?? '')
     .trim().toUpperCase().replace(/[×*]/g, 'X').replace(/\s+/g, '')
   const quoteCode = (q: QuoteRow) => normalizeCode(
     q.productCode
@@ -349,12 +349,15 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
       || ((it.notes ?? '').split('·')[1]?.replace(/\(.*\)/, '').trim() ?? '')
     // Auto-pricing a new order must keep the selected line currency.
     const lineCurrency = normalizeToolCurrency(it.currency || '')
+    const normalizedName = normalizeMaterial(matName)
+    const normalizedSpec = normalizeMaterial(it.spec)
     const nameGroup = quotes.filter(q => {
       if (!overwrite && it.currency && (!lineCurrency || normalizeToolCurrency(q.currency || '¥') !== lineCurrency)) return false
-      const quoteName = (q.matName ?? '').trim()
+      const quoteName = normalizeMaterial(q.matName)
       return (q.supplier ?? '').trim() === normalizedSupplier
         && !!quoteName
-        && (quoteName === matName || (!!matName && matName.includes(quoteName)))
+        && quoteName === normalizedName
+        && normalizeMaterial(q.spec) === normalizedSpec
     })
     const purchaseCodes = new Set(String(it.product_code || '').split(/[,，;]/)
       .flatMap(code => purchaseItemCodes(code, [...knownCodes, ...quotes.map(quoteCode)]))
@@ -364,15 +367,8 @@ function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: s
       nameGroup.filter(q => quoteCode(q) === '共用'),
       nameGroup.filter(q => !quoteCode(q)),
     ]
-    let sameGroup: QuoteRow[] = []
-    for (const codeGroup of codeGroups) {
-      if (!codeGroup.length) continue
-      const exactGroup = codeGroup.filter(q => normalizeSpec(q.spec) === normalizeSpec(it.spec))
-      const quoteSpecs = new Set(codeGroup.map(q => normalizeSpec(q.spec)))
-      const matched = exactGroup.length ? exactGroup : (quoteSpecs.size === 1 ? codeGroup : [])
-      if (matched.length) { sameGroup = matched; break }
-    }
-    if (!sameGroup.length) return it
+    const sameGroup = codeGroups.find(group => group.length > 0)
+    if (!sameGroup) return it
     const qty = it.purchase_qty ?? it.qty ?? 0
     sameGroup.sort((a, b) => (Number(a.minQty) || 0) - (Number(b.minQty) || 0))
     let pick = sameGroup[0]
@@ -1713,8 +1709,8 @@ export default function PurchasePage() {
     message.success('已还原合并前的明细')
   }
 
-  // 套用报价：货号优先级为「具体货号 → 共用 → 空白旧报价」，
-  // 每一级再按供应商、物料名、规格和采购数量选择阶梯价。
+  // 套用报价：先匹配供应商、完整物料名和规格，再按「具体货号 → 共用 → 空白旧报价」
+  // 确定货号组，按采购数量选择阶梯价。
   async function applyQuotes() {
     try {
       const { data: quotes } = await api.get<QuoteRow[]>('/quotes/blob')

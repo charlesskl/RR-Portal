@@ -55,6 +55,29 @@ async function saveWithLookup(failure?: { status: number; path: string }, materi
 }
 
 describe('purchase save with optional material lookup permissions', () => {
+  it('matches the full screw name and specification before selecting a price tier', () => {
+    const context = createContext({ purchaseItemCodes, normalizeToolCurrency })
+    runInContext(executable, context)
+    const line = { product_code: 'SKU-A', material_name: 'PB螺丝2.6*8不锈钢', spec: '2.6*8PB',
+      purchase_qty: 18900, price: 0, currency: 'USD' }
+    const quote = { productCode: '共用', matName: line.material_name, spec: '2.6×8PB',
+      supplier: 'Supplier', unitPrice: 0.00209, currency: 'USD', minQty: 1 }
+    const partial = { ...quote, matName: 'PB螺丝', unitPrice: 0.00058 }
+    const mismatch = { ...quote, productCode: 'SKU-A', spec: '2.6*10PB', unitPrice: 0.00058 }
+    context.items = [line]
+    context.quotes = [quote, partial, mismatch]
+    const apply = (overwrite: boolean) => runInContext(
+      "applyQuotePrices(items, quotes, 'Supplier', " + overwrite + ")", context)
+    expect(apply(false).items[0].price).toBe(0.00209)
+    context.items = [{ ...line, price: 0.00058 }]
+    expect(apply(false).items[0].price).toBe(0.00058)
+    context.quotes = [quote, partial]
+    expect(apply(true).items[0].price).toBe(0.00209)
+    context.quotes = [mismatch]
+    expect(apply(true).hit).toBe(0)
+    context.quotes = [partial]
+    expect(apply(true).hit).toBe(0)
+  })
   it('uses full SKU quotes without borrowing another pack or the family-code price', () => {
     const code = '94704/1099803/6077834'
     const sibling = '94704/1099803/6077835'

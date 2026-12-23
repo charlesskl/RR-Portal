@@ -787,18 +787,23 @@ export default function PurchasePage() {
     const first = choices[0]
     const source = materialChoiceSchedule(first)?.source
     const currentNo = String(form.getFieldValue('po_no') || '').trim()
+    const entities = new Set(choices.map(choice => poDetermineEntity(supplier,
+      choice.material.customs_company, materialChoiceSchedule(choice)?.source)))
+    if (entities.has('HSY') && (entities.size > 1 || (currentNo && !/^\d{10}$/.test(currentNo))
+      || items.some(item => item.currency && normalizeToolCurrency(item.currency) !== 'CNY'))) {
+      message.warning('华胜益物料需使用华胜益采购单，请使用批量下单分别生成。')
+      return false
+    }
     let poNo = currentNo
     if (creating && !currentNo) {
-      const entities = new Set(choices.map(choice => poDetermineEntity(supplier,
-        choice.material.customs_company, materialChoiceSchedule(choice)?.source)))
       const fromLibrary = choices.every(choice => choice.groupKey == null)
-      if (!fromLibrary && entities.size !== 1) {
+      if (entities.size !== 1) {
         message.warning('所选物料的采购主体不同，请使用批量下单分别生成采购单。')
         return false
       }
-      const entity = fromLibrary ? await askPurchaseEntity() : [...entities][0]
+      const entity = fromLibrary && !entities.has('HSY') ? await askPurchaseEntity() : [...entities][0]
       if (entity === null) return false
-      const wcode = askWcode()
+      const wcode = entity === 'HSY' ? '' : askWcode()
       if (wcode === null) return false
       poNo = poGenContractNo(purchaseOrderNumbers(rows), entity, wcode)
     }
@@ -818,11 +823,11 @@ export default function PurchasePage() {
     return true
   }
 
-  function askPurchaseEntity(): Promise<PoEntity | null> {
+  function askPurchaseEntity(hsyCount = 0): Promise<PoEntity | null> {
     let entity: PoEntity | undefined
     return new Promise(resolve => {
       Modal.confirm({
-        title: '选择下单主体',
+        title: hsyCount ? `已自动分出 ${hsyCount} 条华胜益物料，请选择其余物料的下单主体` : '选择下单主体',
         content: <Select<PoEntity> aria-label="下单主体" placeholder="请选择实业、全球或华胜益"
           style={{ width: '100%' }} options={[
             { value: 'HD_INDUSTRY', label: '实业（美元）' },
@@ -853,19 +858,23 @@ export default function PurchasePage() {
     return v
   }
 
-  function confirmBatchOrder(suppliers: string[], orderCount: number, materialCount: number): Promise<string | null> {
+  function confirmBatchOrder(suppliers: string[], orderCount: number, materialCount: number, hsyCount: number): Promise<string | null> {
     let wcode = (localStorage.getItem('po_wcode') || '').toUpperCase()
     return new Promise(resolve => {
       Modal.confirm({
         title: `确认批量下单：${orderCount} 张草稿采购单`,
         content: <Space direction="vertical" style={{ width: '100%' }}>
           <div>已选 {materialCount} 条物料，{suppliers.length} 家供应商：{suppliers.join('、')}。未勾选的物料不会下单。</div>
-          <div>不同客户、采购来源和供应商会分别生成采购单，编号沿用现有主体流水。</div>
-          <div>下单车间代号（HS=兴信 / HD=华登 / HB=华登B / HK=华康）</div>
-          <Input aria-label="批量下单车间代号" defaultValue={wcode} onChange={e => { wcode = e.target.value }} />
+          <div>不同客户、采购来源、主体和供应商会分别生成采购单。</div>
+          {hsyCount > 0 && <div>其中 {hsyCount} 条物料使用华胜益采购单（人民币）。</div>}
+          {hsyCount < materialCount && <>
+            <div>下单车间代号（HS=兴信 / HD=华登 / HB=华登B / HK=华康）</div>
+            <Input aria-label="批量下单车间代号" defaultValue={wcode} onChange={e => { wcode = e.target.value }} />
+          </>}
         </Space>,
         okText: '确认生成', cancelText: '返回勾选',
         onOk: () => {
+          if (hsyCount === materialCount) { resolve(''); return }
           const value = wcode.trim().toUpperCase()
           if (!value) { message.warning('车间代号不能为空'); return Promise.reject(new Error('车间代号不能为空')) }
           localStorage.setItem('po_wcode', value)
@@ -887,30 +896,38 @@ export default function PurchasePage() {
     catch (error) { message.warning((error as Error).message); return false }
     const orderDate = dayjs().format('YYYY-MM-DD')
     // 同供应商仍按客户及采购主体分单；客户隔离不改变现有编号规则。
-    const buckets = new Map<string, { sched: SchedRow; mat: any }[]>()
-    const codeCount = new Set(choices.map(c => c.productCode)).size
-    let matCount = 0
-    for (const [choiceIndex, choice] of choices.entries()) {
-      const savedSchedule = materialChoiceSchedule(choice)
-      {
-          const sr: SchedRow = { ...savedSchedule, customer: customers[choiceIndex], code: choice.productCode, qty: choice.quantity }
-          const m = choice.material
-          const sup = (m.supplier || '').trim() || '(无供应商)'
-          if (m.active === false) continue
-          matCount++
-          const group = purchaseMaterialBucket(sr.source, sup, materialSelection?.mode === 'separate' ? choice.groupKey : undefined, sr.customer)
-          const bucketKey = savedSchedule ? group + '\u0000' + poDetermineEntity(sup, m.customs_company, sr.source) : group
-          if (!buckets.has(bucketKey)) buckets.set(bucketKey, [])
-          buckets.get(bucketKey)!.push({ sched: sr, mat: m })
-      }
-    }
-    if (!buckets.size) {
-      message.warning('选中的排期对应的货号下没有物料，请先在货号库录入物料')
+    const active = choices.flatMap((choice, index) => {
+      const mat = choice.material
+      if (mat.active === false) return []
+      const schedule = materialChoiceSchedule(choice)
+      const sched: SchedRow = { ...schedule, customer: customers[index], code: choice.productCode, qty: choice.quantity }
+      const supplier = mat.supplier!.trim()
+      const inferred = poDetermineEntity(supplier, mat.customs_company, sched.source)
+      const entity = (schedule || inferred === 'HSY') ? inferred : undefined
+      return [{ choice, mat, sched, supplier, entity }]
+    })
+    const matCount = active.length
+    if (!matCount) {
+      message.warning('没有可下单的启用物料')
       return false
     }
-    const libraryEntity = choices.every(choice => choice.groupKey == null) ? await askPurchaseEntity() : undefined
+    const autoHsyCount = active.filter(row => row.entity === 'HSY').length
+    const libraryEntity = active.some(row => !row.entity) ? await askPurchaseEntity(autoHsyCount) : undefined
     if (libraryEntity === null) return false
-    const wcode = await confirmBatchOrder([...new Set(choices.map(c => c.material.supplier!.trim()))], buckets.size, matCount)
+    const buckets = new Map<string, { supplier: string; entity: PoEntity; lines: typeof active }>()
+    const codeCount = new Set(active.map(row => row.choice.productCode)).size
+    let hsyCount = 0
+    for (const row of active) {
+      const { supplier, sched, choice } = row
+      const entity = row.entity ?? libraryEntity
+      if (!entity) return false
+      if (entity === 'HSY') hsyCount++
+      const group = purchaseMaterialBucket(sched.source, supplier, materialSelection?.mode === 'separate' ? choice.groupKey : undefined, sched.customer)
+      const key = group + '\u0000' + entity
+      if (!buckets.has(key)) buckets.set(key, { supplier, entity, lines: [] })
+      buckets.get(key)!.lines.push(row)
+    }
+    const wcode = await confirmBatchOrder([...new Set(active.map(row => row.supplier))], buckets.size, matCount, hsyCount)
     if (wcode === null) return false
     let autoQuotes: QuoteRow[] = []
     try {
@@ -919,13 +936,12 @@ export default function PurchasePage() {
     } catch {
       // 报价读取失败不阻断采购单生成，生成后仍可手工套用。
     }
-    let ok = 0, fail = 0, suppliers = 0, quoteHits = 0
+    let ok = 0, fail = 0, quoteHits = 0
+    const suppliers = new Set<string>()
     const existingNos = purchaseOrderNumbers(rows)
-    for (const [bucketKey, lines] of buckets) {
-      const supplier = bucketKey.split('\u0000', 2)[1]
-      // 货号库下单使用明确选择的主体，排期下单沿用报关公司及来源推断。
-      const customsCompany = lines[0]?.mat?.customs_company || ''
-      const entity = libraryEntity ?? poDetermineEntity(supplier, customsCompany, lines[0]?.sched?.source)
+    const pendingNo = String(form.getFieldValue('po_no') || '').trim()
+    if (creating && pendingNo) existingNos.push(pendingNo)
+    for (const { supplier, entity, lines } of buckets.values()) {
       const po_no = poGenContractNo(existingNos, entity, wcode)
       existingNos.push(po_no)
       // 与旧系统一致：生成时按 货号 + 物料名 + 规格 合并（合并同货号重复行、累加数量、合并订单号），
@@ -992,7 +1008,6 @@ export default function PurchasePage() {
         notes: '',
       }))
       const priced = applyQuotePrices(items, autoQuotes, supplier, false, productCodes)
-      quoteHits += priced.hit
       try {
         await api.post('/purchase', {
           po_no, supplier,
@@ -1001,15 +1016,15 @@ export default function PurchasePage() {
           notes: `${materialSelection?.schedules?.length ? '从排期生成' : '从物料库生成'} · 货号: ${[...new Set(lines.map(l => l.sched.code))].join(', ')}`,
           items: priced.items,
         }, { skipErrorToast: true } as any)
-        ok++; suppliers++
+        ok++
+        suppliers.add(supplier)
+        quoteHits += priced.hit
       } catch { fail++ }
     }
     setSchedPickerOpen(false); setPickerSelKeys([])
-    // 从当前采购单打开批量下单时，另建采购单但保留当前未保存的编辑内容。
-    if (materialSelection?.mode !== 'append') {
-      setEditing(null); setCreating(false); setDrawerFull(false)
-    }
-    const resultText = `已生成 ${ok} 张 PO（${suppliers} 个供应商 · 总 ${matCount} 行物料 · ${codeCount} 个货号）${quoteHits ? ` · 自动导入报价 ${quoteHits} 行` : ''}${fail ? ` · 失败 ${fail}` : ''}`
+    // 排期批量下单也走原有的未保存检查，不能直接丢弃当前编辑。
+    if (materialSelection?.mode !== 'append') requestClosePurchase()
+    const resultText = `已生成 ${ok} 张 PO（${suppliers.size} 个供应商 · 总 ${matCount} 行物料 · ${codeCount} 个货号）${quoteHits ? ` · 自动导入报价 ${quoteHits} 行` : ''}${fail ? ` · 失败 ${fail}` : ''}`
     if (fail) message.warning({ key: 'generate-po-result', content: resultText })
     else message.success({ key: 'generate-po-result', content: resultText })
     load()

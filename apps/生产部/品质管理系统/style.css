@@ -611,6 +611,23 @@ input:disabled { opacity: .55; cursor: not-allowed; }
 }
 .form-group input[readonly] { color: var(--text-dim); cursor: default; }
 .form-group select option { background: var(--bg-panel); }
+.entry-choice { position: relative; }
+.entry-choice input[role="combobox"] { width: 100%; padding-right: 30px; }
+.entry-choice::after {
+  content: ""; position: absolute; right: 13px; top: 50%; pointer-events: none;
+  width: 7px; height: 7px; border: solid var(--text-main); border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+}
+.entry-choice [role="listbox"] {
+  position: absolute; top: calc(100% + 3px); left: 0; right: 0; z-index: 10;
+  max-height: min(220px, 32vh); overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border-hi); border-radius: var(--radius); background: var(--bg-panel);
+  box-shadow: 0 5px 15px rgba(0,0,0,.15); color: var(--text-hi); font-size: 14px;
+}
+.entry-choice [role="option"] { padding: 10px 12px; overflow-wrap: anywhere; cursor: pointer; }
+.entry-choice [aria-selected="true"] { color: var(--accent-dim); font-weight: 600; }
+.entry-choice [role="option"]:hover, .entry-choice .active { background: var(--bg-hover); }
+.entry-choice [aria-disabled="true"] { cursor: default; color: var(--text-dim); }
 .modal-footer {
   display: flex; justify-content: flex-end; gap: 10px;
   padding: 14px 20px; border-top: 1px solid var(--border);

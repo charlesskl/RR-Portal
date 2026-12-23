@@ -251,10 +251,13 @@
     }
     var items = Array.isArray(fields.items) ? fields.items : [];
     var first = items[0] || {};
-    var defaults = typeof window.getEntryDefaults === 'function' ? window.getEntryDefaults() : {};
-    var customer = fields.customer ? canonName('customer', fields.customer) : defaults.client || '';
-    // 送货单没有标明类型时，后端保留兼容旧页面的“来料”默认值。
-    var entryType = (!fields.typeIsDefault && fields.type) || defaults.type || '来料';
+    var recognized = {};
+    if (fields.customer) recognized.client = canonName('customer', fields.customer);
+    // 后端兼容旧页面的默认“来料”不能覆盖用户的录入偏好。
+    if (!fields.typeIsDefault && fields.type) recognized.type = fields.type;
+    var choices = typeof window.getOcrEntryChoices === 'function' ? window.getOcrEntryChoices(recognized) : recognized;
+    var customer = choices.client || '';
+    var entryType = choices.type || '来料';
 
     /* 每次识别整组替换；缺失字段不能继承上一张图片的日期、货号或PO。 */
     setV('ocrDate', fields.date || '');
@@ -462,6 +465,9 @@
     if (typeof window.onQtyChange === 'function') window.onQtyChange();
     if (typeof window.onProductNoChange === 'function') window.onProductNoChange();
     setV('f_client', c.customer || '');
+    if (q.idx > 0) setV('f_processType', c.processType);
+    setV('ocrClient', c.customer || '');
+    setV('ocrType', c.type || '');
     setT('modalTitle', '新增验货记录（第 ' + (q.idx + 1) + '/' + q.items.length + ' 条）');
   }
 
@@ -613,6 +619,8 @@
           if (input && input.focus) input.focus();
           return false;
         }
+        // 两个保存按钮都可能重置表单，先读取本条选择，保存成功后再沿用。
+        var choices = q && {customer: getVal('f_client'), processType: getVal('f_processType'), type: getVal('f_type')};
         var ret = origSave.apply(this, arguments);
         /* 普通保存可能已关闭弹窗并清理全局状态，仍核对保存前捕获的身份。 */
         if (!sameActor(context)) {
@@ -625,6 +633,7 @@
         if (!q || ret !== true) return ret;
         q.idx++;
         if (q.idx < q.items.length) {
+          Object.assign(q.common, choices);
           window.__qcQueue = q;
           loadQueueItem(q);
         } else {

@@ -887,3 +887,69 @@ test('sign-out clears batch previews, images and active queues before another ac
     assert.equal(x.b.elements.get('modalOverlay').classList.contains('show'),false);
   }
 });
+
+test('each successful queue save carries the latest customer and process, including a deliberate clear',async()=>{
+ const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
+ reviewFields(x,'Lifelines');x.b.ctx.applyOcrToForm();
+ x.b.run("getCustomerOptions=()=>['Lifelines','JP'];getProcessTypeOptions=()=>['装配','车缝']");
+ const edit=(client,process)=>{x.b.elements.get('f_client').value=client;x.b.elements.get('f_processType').value=process;};
+ const current=()=>['f_client','f_processType','f_productNo','f_qty'].map(id=>x.value(id));
+ edit('JP','invalid');
+ assert.notEqual(x.b.ctx.saveRecord(),true);
+ assert.equal(x.b.json('state.records.length'),0);
+ assert.equal(x.b.ctx.__qcQueue.idx,0);
+ assert.equal(x.b.ctx.__qcQueue.common.customer,'Lifelines');
+ edit('JP','车缝');
+ assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+ assert.deepEqual(current(),['JP','车缝','P-NOTE','2']);
+ edit('','');
+ assert.equal(x.b.ctx.saveRecord(),true);
+ assert.deepEqual(current(),['','','P-LAST','300']);
+ edit('Lifelines','装配');
+ assert.equal(x.b.ctx.saveRecord(),true);
+ assert.deepEqual(x.b.json('state.records.map(r=>[r.client,r.processType])'),[['JP','车缝'],['',''],['Lifelines','装配']]);
+ assert.equal(x.b.ctx.__qcQueue,null);
+});
+
+test('manual customer and type mirror across tabs, survive recognition, and transfer to the next item',async()=>{
+ const x=fixture();
+ x.b.run("checkNameWhitelist=()=>true; getCustomerOptions=()=>['Lifelines','CareFocus']");
+ const change=(id,value)=>{x.b.elements.get(id).value=value;x.b.ctx.syncEntryChoice(id);};
+ const both=(customer,type)=>assert.deepEqual(['f_client','f_type','ocrClient','ocrType'].map(id=>x.value(id)),[customer,type,customer,type]);
+ change('f_client','Lifelines'); change('f_type','半成品');
+ both('Lifelines','半成品');
+ x.upload();
+ const result=selectableResponse();
+ result.fields.customer='CareFocus'; result.fields.type='来料';
+ x.responses.push(result);await x.b.ctx.startOcr();
+ both('Lifelines','半成品');
+ change('ocrClient','CareFocus'); change('ocrType','成品');
+ both('CareFocus','成品');
+ x.b.ctx.setOcrItemIncluded(1,false);x.b.ctx.applyOcrToForm();
+ both('CareFocus','成品');
+ change('f_client','Lifelines'); change('f_type','来料');
+ both('Lifelines','来料');
+ assert.equal(x.b.ctx.saveRecord(),true);
+ both('Lifelines','来料');
+ assert.equal(x.value('f_productNo'),'P-LAST');
+ change('ocrClient',''); change('ocrType','半成品');
+ both('','半成品');
+ assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+ both('','半成品');
+ assert.deepEqual(x.b.json('state.records.map(r=>[r.client,r.type,r.qty])'),[['Lifelines','来料',100],['','半成品',300]]);
+});
+
+test('unsaved tab choices cannot leak into other sessions, new entries or edited history',()=>{
+ const x=fixture();savePreferredEntry(x);
+ openWithDefaults(x);
+ x.b.elements.get('f_client').value='Client B';x.b.ctx.syncEntryChoice('f_client');
+ assert.equal(x.value('ocrClient'),'Client B');
+ x.b.ctx.__QC_COMPANY='other-company';
+ assert.deepEqual(x.b.json('getOcrEntryChoices()'),{});
+ x.b.ctx.__QC_COMPANY='synthetic-company';
+ x.b.ctx.closeModalDirect();
+ openWithDefaults(x);
+ assert.equal(x.value('ocrClient'),'Client A');
+ x.b.run("editingId=1;setVal('f_client','Client B');syncEntryChoice('f_client')");
+ assert.equal(x.value('ocrClient'),'Client A');
+});

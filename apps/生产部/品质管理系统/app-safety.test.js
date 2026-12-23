@@ -52,6 +52,7 @@ test('records page trims search text like the server export filter', () => {
 test('OCR keeps an order number out of the delivery number field', () => {
   const values = {};
   const extractFieldsFromOcrText = loadFunction(appSource, 'extractFieldsFromOcrText', {
+    currentEntrySelection: () => ({}),
     _OCR_CUTOFF_KEYWORDS: [],
     findDateNearKeyword: () => '',
     cutAtKeywords: value => value,
@@ -133,7 +134,7 @@ test('clearing OCR also clears the PO number', () => {
     },
     setVal: (id, value) => { if (value === '') cleared.push(id); },
     setText: () => {},
-    getEntryDefaults: () => ({}),
+    getOcrEntryChoices: () => ({}),
     renderOcrCustomerOptions: () => {},
   };
   context._cancelOcrWork = loadFunction(appSource, '_cancelOcrWork', context);
@@ -392,15 +393,15 @@ test('single and batch customer options include usable local history even with n
     state: { records: ['ZURU','ZURU','JP','0','/','  ','A&B','<company>'].map(client => ({client})) },
     managedNames: () => [],
   };
-  for (const fn of ['_esc','getCustomerOptions','customerChoices','renderOcrCustomerOptions','renderCustomerDatalist'])
+  for (const fn of ['_esc','usableEntryName','renderEntryChoices','getCustomerOptions','customerChoices','renderOcrCustomerOptions','renderCustomerDatalist'])
     context[fn] = loadFunction(appSource, fn, context);
   context.renderCustomerDatalist();
   for (const el of [customerList, ocrClient]) {
-    assert.equal(el.innerHTML.match(/value="ZURU"/g).length, 1);
-    assert.match(el.innerHTML, /value="JP"/);
-    assert.match(el.innerHTML, /value="A&amp;B"/);
-    assert.match(el.innerHTML, /value="&lt;company&gt;"/);
-    assert.doesNotMatch(el.innerHTML, /value="(0|\/|  )"/);
+    assert.equal(el.innerHTML.match(/>ZURU</g).length, 1);
+    assert.match(el.innerHTML, />JP</);
+    assert.match(el.innerHTML, />A&amp;B</);
+    assert.match(el.innerHTML, />&lt;company&gt;</);
+    assert.doesNotMatch(el.innerHTML, />(0|\/|  )</);
   }
   context.managedNames = () => ['Registered','JP'];
   context.renderOcrCustomerOptions('ZURU');
@@ -415,4 +416,19 @@ test('single and batch customer options include usable local history even with n
   context.renderOcrCustomerOptions('');
   assert.match(ocrClient.innerHTML, /暂无客户/);
   assert.doesNotMatch(ocrClient.innerHTML, /ZURU|Registered|OCR only/);
+});
+
+test('processing choices combine registered and historic names without placeholders or duplicate options', () => {
+  const list = {};
+  const context = {
+    document: { getElementById: id => id === 'processTypeList' ? list : null },
+    state: { records: ['装配','车缝','—','0','<test>'].map(processType => ({processType})) },
+    managedNames: () => ['装配','印刷'],
+  };
+  for (const fn of ['_esc','usableEntryName','renderEntryChoices','getProcessTypeOptions','renderProcessTypeDatalist'])
+    context[fn] = loadFunction(appSource, fn, context);
+  context.renderProcessTypeDatalist();
+  assert.equal(list.innerHTML.match(/>装配</g).length, 1);
+  for (const name of ['车缝','印刷','&lt;test&gt;']) assert.ok(list.innerHTML.includes('>'+name+'<'));
+  assert.doesNotMatch(list.innerHTML, />(—|0)</);
 });

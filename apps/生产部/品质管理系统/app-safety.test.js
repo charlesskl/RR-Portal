@@ -121,8 +121,10 @@ test('AI OCR carries the PO number through single and queued entry', () => {
 test('clearing OCR also clears the PO number', () => {
   const cleared = [];
   let canceled = 0;
+  const selection = {client:'Manual',type:'成品'};
   const applyButton = { textContent: '应用 2 条（逐条录入）' };
   const context = {
+    currentEntrySelection: () => selection,
     _ocrImageFile: null,
     _ocrImageRevision: 0,
     _ocrOriginalImage: 'synthetic-original',
@@ -143,6 +145,7 @@ test('clearing OCR also clears the PO number', () => {
 
   clearOcr();
 
+  assert.deepEqual(selection,{type:'成品'});
   assert.ok(cleared.includes('ocrOrderNo'));
   assert.equal(canceled, 1);
   assert.equal(context._ocrImageRevision, 1);
@@ -431,4 +434,20 @@ test('processing choices combine registered and historic names without placehold
   assert.equal(list.innerHTML.match(/>装配</g).length, 1);
   for (const name of ['车缝','印刷','&lt;test&gt;']) assert.ok(list.innerHTML.includes('>'+name+'<'));
   assert.doesNotMatch(list.innerHTML, />(—|0)</);
+});
+
+test('entry menu fits whole rows between the field and the modal or visible keyboard edge', () => {
+  const layout = loadFunction(appSource, 'entryMenuLayout');
+  const panel = {top:135, bottom:507};
+  const field = {top:323, bottom:359};
+  const viewport = {offsetTop:0, height:600};
+  const tall = layout(field, panel, viewport, 450, 30);
+  assert.equal(tall.openAbove, true);
+  assert.equal(tall.height, 6 * 30 + 2);
+  assert.equal(layout(field, panel, viewport, 60, 30).openAbove, false);
+  const scrolled = {top:180, bottom:216};
+  assert.equal(layout(scrolled, panel, viewport, 450, 30).height, 9 * 30 + 2);
+  const keyboard = layout(field, panel, {offsetTop:180, height:210}, 660, 44);
+  assert.equal(keyboard.openAbove, true);
+  assert.equal(keyboard.height, 3 * 44 + 2);
 });

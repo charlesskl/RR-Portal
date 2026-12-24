@@ -611,6 +611,11 @@ input:disabled { opacity: .55; cursor: not-allowed; }
 }
 .form-group input[readonly] { color: var(--text-dim); cursor: default; }
 .form-group select option { background: var(--bg-panel); }
+/* 窄屏上，AQL 按钮换行，避免挤宽整列及其客户和加工类型下拉框。 */
+html.qc-mobile #panelSingle .form-grid > .form-group { min-width: 0; }
+html.qc-mobile #defectsPanel > div:first-child,
+html.qc-mobile #defectsPanel > div:first-child > span,
+html.qc-mobile #aqlLevelPills { flex-wrap: wrap; row-gap: 4px; }
 .entry-choice { position: relative; }
 .entry-choice input[role="combobox"] { width: 100%; padding-right: 30px; }
 .entry-choice::after {
@@ -620,11 +625,20 @@ input:disabled { opacity: .55; cursor: not-allowed; }
 }
 .entry-choice [role="listbox"] {
   position: absolute; top: calc(100% + 3px); left: 0; right: 0; z-index: 10;
-  max-height: min(220px, 32vh); overflow-y: auto; overscroll-behavior: contain;
+  max-height: min(362px, var(--choice-room, 50vh)); overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--border-hi); border-radius: var(--radius); background: var(--bg-panel);
   box-shadow: 0 5px 15px rgba(0,0,0,.15); color: var(--text-hi); font-size: 14px;
 }
-.entry-choice [role="option"] { padding: 10px 12px; overflow-wrap: anywhere; cursor: pointer; }
+.entry-choice .open-above { top: auto; bottom: calc(100% + 3px); }
+#processTypeList.many-choices:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(clamp(50%, 132px, 100%), 1fr));
+}
+.entry-choice [role="option"] { padding: 5px 12px; line-height: 20px; overflow-wrap: anywhere; cursor: pointer; }
+@media (pointer: coarse) {
+  .entry-choice [role="listbox"] { max-height: min(354px, var(--choice-room, 50vh)); }
+  .entry-choice [role="option"] { padding-block: 12px; }
+}
 .entry-choice [aria-selected="true"] { color: var(--accent-dim); font-weight: 600; }
 .entry-choice [role="option"]:hover, .entry-choice .active { background: var(--bg-hover); }
 .entry-choice [aria-disabled="true"] { cursor: default; color: var(--text-dim); }

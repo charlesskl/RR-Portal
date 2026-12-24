@@ -206,6 +206,7 @@
       setV('ocrQty', weightRemark(item) && !item.weightQuantity ? '' : String(item.qty == null ? '' : item.qty).replace(/[^\d.]/g, ''));
       setV('ocrRemark', weightRemark(item) || [['型号',item.model],['颜色',item.color],['原单送货/欠数',item.deliveryBalance],['箱数',item.cartons],['原单备注',item.remark]].filter(function (pair) { return pair[1]; }).map(function (pair) { return pair[0]+'：'+pair[1]; }).join('；'));
       r.previewItem = first;
+      if (typeof window.refreshOcrCustomerPreview === 'function') window.refreshOcrCustomerPreview();
     }
     setT('ocrSelectionSummary', '已选 ' + selected.length + ' / ' + r.items.length + ' 条；取消勾选的行不会录入');
     var all = document.getElementById('ocrSelectAll');
@@ -297,6 +298,7 @@
       excluded: [],
       previewItem: items[0],
     };
+    if (typeof window.refreshOcrCustomerPreview === 'function') window.refreshOcrCustomerPreview();
     var preview = document.getElementById('ocrItemsPreview');
     if (preview) {
       var escape = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
@@ -432,8 +434,8 @@
 
   // 应用时快照人工核对值；货号、PO 和数量仍由各明细行提供。
   function reviewedCommon(result) {
-    var common = Object.assign({}, result && result.common);
-    [['date','ocrDate'],['inspDate','ocrInspDate'],['supplier','ocrSupplier'],['customer','ocrClient'],['deliveryNo','ocrDeliveryNo'],['type','ocrType']].forEach(function (pair) {
+    var common = Object.assign({}, result && result.common, window.reviewedOcrCustomer());
+    [['date','ocrDate'],['inspDate','ocrInspDate'],['supplier','ocrSupplier'],['deliveryNo','ocrDeliveryNo'],['type','ocrType']].forEach(function (pair) {
       var input = document.getElementById(pair[1]);
       if (input) common[pair[0]] = input.value;
     });
@@ -448,6 +450,13 @@
     if (!canSaveOcr(q.context)) return false;
     var it = q.items[q.idx];
     var c = q.common || {};
+    // 同单漏识别或重复识别相同货号时，沿用上条核对值。不同货号仍按本行匹配客户。
+    var productNo = String(it.productNo ?? '').trim();
+    if (q.idx === 0) {
+      productNo = q.firstProductNo ?? productNo;
+    } else if (c.previousProductNo && (!productNo || productNo === String(q.items[q.idx - 1].productNo ?? '').trim())) {
+      productNo = c.previousProductNo;
+    }
     if (typeof window.openAddModal === 'function') window.openAddModal();
     window.__qcOcrFormContext = q.context;
     /* 公共日期为空时回退今天（openAddModal 的默认值），不要把今天清成空 */
@@ -455,27 +464,31 @@
     if (date) setV('f_date', date);
     if (c.inspDate) setV('f_inspDate', c.inspDate);
     setV('f_supplier', c.supplier || '');
-    setV('f_client', c.customer || '');
     setV('f_deliveryNo', c.deliveryNo || '');
     setV('f_orderNo', it.orderNo || c.orderNo || '');   /* 多 PO 单：用本条自己的 PO 号 */
     window.__qcOcrOrderReview = it.orderNoNeedsReview ? {source:String(it.orderNo || '')} : null;
     if (c.type) setV('f_type', c.type);
-    setV('f_productNo', it.productNo || '');
+    setV('f_productNo', productNo);
     setV('f_productName', /^待核对原(?:文|行)[：:]/.test(it.productName || '') ? '' : it.productName || '');
     setV('f_remark', weightRemark(it) || [['型号',it.model],['颜色',it.color],['原单送货/欠数',it.deliveryBalance],['箱数',it.cartons],['原单备注',it.remark]].filter(function (pair) { return pair[1]; }).map(function (pair) { return pair[0]+'：'+pair[1]; }).join('；'));
     setV('f_qty', weightRemark(it) && !it.weightQuantity ? '' : String(it.qty == null ? '' : it.qty).replace(/[^\d.]/g, ''));
     if (typeof window._markOcrQuantity === 'function') window._markOcrQuantity(it.quantityNeedsReview && !it.weightQuantity ? '待核对' : it.qty, it.unit, it.weightQuantity === true);
     if (typeof window.onQtyChange === 'function') window.onQtyChange();
     if (typeof window.onProductNoChange === 'function') window.onProductNoChange();
-    setV('f_client', c.customer || '');
+    if (typeof window.applyOcrCustomer === 'function') window.applyOcrCustomer(productNo, c);
+    else {
+      setV('f_client', c.customer || '');
+      setV('ocrClient', c.customer || '');
+    }
     setV('f_processType', c.processType);
-    setV('ocrClient', c.customer || '');
     setV('ocrType', c.type || '');
     setT('modalTitle', '新增验货记录（第 ' + (q.idx + 1) + '/' + q.items.length + ' 条）');
   }
 
   function startQueue(common, items) {
-    window.__qcQueue = { common: common, items: items, idx: 0, context: actorContext() };
+    // 只使用当前勾选首行的核对值，操作员清空的错误货号也必须保留为空。
+    var firstProductNo = window.__qcAiResult?.previewItem === items[0] ? getVal('ocrProductNo') : undefined;
+    window.__qcQueue = { common: common, items: items, firstProductNo: firstProductNo, idx: 0, context: actorContext() };
     toast('共 ' + items.length + ' 条货品，逐条录入', 'info');
     loadQueueItem(window.__qcQueue);
   }
@@ -586,6 +599,17 @@
           return !input || !String(input.value || '').trim();
         })) { toast('尚无可应用的识别结果，请先识别或填写核对字段', 'info'); return false; }
         if (!checkReviewedDates()) return false;
+        // 识别或勾选时保留正在填写的记录，确认替换时才结束旧队列，避免跨单沿用编号。
+        var pending = window.__qcQueue;
+        if (pending) {
+          if (!canSaveOcr(pending.context)) return false;
+          var remaining = pending.items.length - pending.idx;
+          if (!window.confirm('当前批次还有 ' + remaining + ' 条未保存。要放弃这些未保存的明细并应用当前识别结果吗？')) return false;
+          if (pending !== window.__qcQueue || !canSaveOcr(pending.context)) return false;
+          window.__qcQueue = null;
+          if (items.length <= 1) setT('modalTitle', '新增验货记录');
+        }
+        if (r) r.appliedAll = items.length === r.items.length;
         if (items.length > 1) return startQueue(reviewedCommon(r), items);
         var ret = origApply.apply(this, arguments);
         window.__qcOcrOrderReview = items[0] && items[0].orderNoNeedsReview ? {source:String(items[0].orderNo || '')} : null;
@@ -623,7 +647,11 @@
           return false;
         }
         // 两个保存按钮都可能重置表单，先读取本条选择，保存成功后再沿用。
-        var choices = q && {customer: getVal('f_client'), processType: getVal('f_processType'), type: getVal('f_type')};
+        // 客户按各行货号匹配，单行修改不影响其他货品。
+        var choices = q && {
+          processType: getVal('f_processType'), type: getVal('f_type'),
+          previousProductNo: getVal('f_productNo'), deliveryNo: getVal('f_deliveryNo')
+        };
         var ret = origSave.apply(this, arguments);
         /* 普通保存可能已关闭弹窗并清理全局状态，仍核对保存前捕获的身份。 */
         if (!sameActor(context)) {
@@ -633,7 +661,18 @@
           return false;
         }
         /* 两种保存按钮共用明确的保存结果；校验取消或本地写入失败时保留当前项。 */
-        if (!q || ret !== true) return ret;
+        if (ret !== true) return ret;
+        // 全单保存完毕才清空本单。保留尚未应用的新预览、编辑中的原文及未勾选的明细。
+        var preview = window.__qcAiResult;
+        if (context && (!q || q.idx + 1 === q.items.length) && preview && !window.__qcOcrTextNeedsParsing) {
+          if (preview.appliedAll) {
+            preview.completed = true;
+            if (arguments[0]?.continueEntry) window.clearOcr();
+          } else if (preview.appliedAll == null) {
+            window.refreshOcrCustomerPreview();
+          }
+        }
+        if (!q) return ret;
         q.idx++;
         if (q.idx < q.items.length) {
           Object.assign(q.common, choices);

@@ -10,7 +10,7 @@ import { normalizeToolCurrency } from './toolPrice'
 // Execute the page's actual save path, not a copy of its permission handling.
 const page = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('PurchasePage.tsx', page, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['save', 'loadPurchaseMaterials', 'loadPurchaseMaterialCandidates', 'applyQuotePrices', 'roundPurchaseQuantity']
+const names = ['loadExportOrders', 'ordersForExport', 'isHsyOrder', 'foreignPrice', 'hsyLine', 'applyQuotes', 'save', 'loadPurchaseMaterials', 'loadPurchaseMaterialCandidates', 'applyQuotePrices', 'roundPurchaseQuantity']
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) functions.push(node.getText(tree))
@@ -55,6 +55,46 @@ async function saveWithLookup(failure?: { status: number; path: string }, materi
 }
 
 describe('purchase save with optional material lookup permissions', () => {
+  it.each(['IRRIHS0123', '2026900219'])('confirms and synchronizes saved currency even when the number is unchanged (%s)', async oldNo => {
+    const items = [{ id: 1, currency: 'US$', price: 0 }, { id: 2, currency: 'USD', price: 0.07 }]
+    const patch = vi.fn(), confirm = vi.fn(), setItems = vi.fn()
+    const ctx = createContext({
+      editing: { id: 7 }, creating: false, purchaseSession: { current: 1 }, originalPurchase: { current: null },
+      normalizeToolCurrency, purchaseItemCodes, productCodes: [], setItems, setEditing: vi.fn(), setMergeUndo: vi.fn(),
+      message: { success: vi.fn(), error: vi.fn() }, load: vi.fn(), form: { setFieldsValue: vi.fn() },
+      api: { patch, get: async (path: string) => ({ data: path === '/purchase/7' ? { po_no: oldNo, items } : [] }) },
+      loadPurchaseMaterials: async () => new Map(), resolvePurchaseCustoms: () => [{ company: '华胜益' }],
+      poCorrectHsyNumber: () => '2026900219', purchaseOrderNumbers: () => [],
+      Modal: { confirm }, Alert: 'Alert', React: { createElement: vi.fn(), Fragment: 'fragment' },
+    })
+    const handler = page.slice(page.indexOf('async function correctHsyNumber()'), page.indexOf('async function openEdit('))
+    const js = ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText
+    await runInContext(executable + js + '\ncorrectHsyNumber()', ctx)
+    expect(patch).not.toHaveBeenCalled()
+    await confirm.mock.calls[0][0].onOk()
+    expect(patch).toHaveBeenCalledWith('/purchase/7', { po_no: '2026900219', expected_po_no: oldNo, confirmed_hsy_prices: [items[1]] })
+    expect(setItems.mock.calls[0][0](items)).toEqual(items.map(line => ({ ...line, currency: '¥' })))
+  })
+
+  it('repairs zero-priced HSY lines and only replaces foreign prices with matched CNY quotes', async () => {
+    const items = ['A', 'B', 'C'].map((material_name, i) => ({
+      material_name, spec: 'S1', currency: 'US$', price: i, purchase_qty: 5700, product_code: 'SKU',
+    }))
+    const quote = { supplier: 'S', productCode: '共用', matName: 'A', spec: 'S1', currency: '¥', minQty: 1, unitPrice: 0.07 }
+    const setItems = vi.fn()
+    const context = createContext({ items, setItems, productCodes: [], normalizeToolCurrency, purchaseItemCodes,
+      purchaseSession: { current: 1 }, currentItems: { current: items }, savingPurchase: { current: false },
+      form: { getFieldValue: (k: string) => k === 'po_no' ? '2026900219' : 'S' },
+      api: { get: async () => ({ data: [quote, { ...quote, matName: 'B' }, { ...quote, currency: 'USD', unitPrice: 1 }] }) },
+      message: { success: vi.fn() } })
+    runInContext(executable, context)
+    expect(runInContext("isHsyOrder('IRRIHS0522')", context)).toBe(false)
+    expect(runInContext('hsyLine(items[0])', context).currency).toBe('¥')
+    await runInContext('applyQuotes()', context)
+    expect(setItems.mock.calls[0][0].map((line: typeof items[number]) => [line.currency, line.price]))
+      .toEqual([['¥', 0.07], ['¥', 0.07], ['US$', 2]])
+  })
+
   it('matches the full screw name and specification before selecting a price tier', () => {
     const context = createContext({ purchaseItemCodes, normalizeToolCurrency })
     runInContext(executable, context)
@@ -155,4 +195,44 @@ describe('purchase save with optional material lookup permissions', () => {
     expect(result.message.warning).not.toHaveBeenCalled()
     expect(result.items).toEqual([original])
   })
+})
+
+it('orders Excel and grouped contract exports by PO number without moving the on-screen rows', () => {
+  const rows = ['IRRIHS10', '2026900219', ' ', 'IRRIHS2', '2026900207', undefined, ' IRRIHS2 ']
+    .map((po_no, id) => ({ id, po_no }))
+  const sorted = runInContext(executable + '\nordersForExport(rows)', createContext({ rows }))
+  expect(sorted.map((row: { id: number }) => row.id)).toEqual([4, 1, 3, 6, 0, 2, 5])
+  expect(rows.map(row => row.id)).toEqual([0, 1, 2, 3, 4, 5, 6])
+  expect(page.match(/ordersForExport\(filtered\)/g)).toHaveLength(2)
+})
+
+it.each(['missing', 'renumbered'])('aborts the entire export when an order is %s', async reason => {
+  const orders = [{ id: 1, po_no: 'IRRIHS2' }, { id: 2, po_no: 'IRRIHS10' }]
+  const error = vi.fn()
+  const get = vi.fn(async (path: string) => {
+    if (path === '/purchase/1') return { data: { ...orders[0], items: [] } }
+    if (reason === 'missing') throw new Error('unavailable')
+    return { data: { id: 2, po_no: '2026900220', items: [] } }
+  })
+  const ctx = createContext({ orders, api: { get }, message: { error } })
+  expect(await runInContext(executable + '\nloadExportOrders(orders)', ctx)).toBeNull()
+  expect(error).toHaveBeenCalledWith(expect.stringContaining('IRRIHS10'))
+})
+
+it('ignores delayed quotes after opening another order', async () => {
+  const purchaseSession = { current: 1 }
+  const setItems = vi.fn()
+  const ctx = createContext({ purchaseSession, setItems, items: [], form: { getFieldValue: () => 'S' },
+    api: { get: async () => { purchaseSession.current++; return { data: [] } } } })
+  await runInContext(executable + '\napplyQuotes()', ctx)
+  expect(setItems).not.toHaveBeenCalled()
+})
+
+it('keeps detail and order sequences across batches, including blank numbers', async () => {
+  const orders = ['IRRIHS10', 'IRRIHS2', 'IRRIHS3', 'IRRIHS9', '2026900001', '', 'IRRIHS1']
+    .map((po_no, id) => ({ id, po_no, items: [{ id: 2 }, { id: 1 }] }))
+  const get = async (path: string) => ({ data: orders[Number(path.split('/').pop())] })
+  const ctx = createContext({ orders, api: { get } })
+  const result = await runInContext(executable + '\nloadExportOrders(ordersForExport(orders))', ctx)
+  expect(result).toEqual([4, 6, 1, 2, 3, 0, 5].map(i => orders[i]))
 })

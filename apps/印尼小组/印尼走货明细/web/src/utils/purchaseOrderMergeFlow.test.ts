@@ -4,6 +4,7 @@ import ts from 'typescript'
 import dayjs from 'dayjs'
 import * as XLSX from 'xlsx-js-style'
 import { describe, expect, it, vi } from 'vitest'
+import { normalizeToolCurrency } from './toolPrice'
 import { numToChinese, PO_ENTITY_META } from './poNumber'
 import { formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
 import { purchaseLineDeliveryDate, purchaseLineSourceKey } from './purchaseOrderMerge'
@@ -11,7 +12,7 @@ import { purchaseLineDeliveryDate, purchaseLineSourceKey } from './purchaseOrder
 // Execute the real page handlers/exporter so UI changes cannot bypass the tested path.
 const source = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['openOrderMerge', 'mergeOrders', 'changeWholeDeliveryDate', 'buildContractSheet', 'shipQuantity', 'shipQuantityDigits', 'contractUnitLabel']
+const names = ['foreignPrice', 'openOrderMerge', 'mergeOrders', 'changeWholeDeliveryDate', 'buildContractSheet', 'shipQuantity', 'shipQuantityDigits', 'contractUnitLabel']
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) functions.push(node.getText(tree))
@@ -24,7 +25,7 @@ const executable = ts.transpileModule(functions.join('\n').replace("const XLSX =
 
 function context(overrides: Record<string, unknown> = {}) {
   const sandbox = createContext({
-    dayjs, XLSX, PO_ENTITY_META, numToChinese, purchaseLineDeliveryDate, purchaseLineSourceKey,
+    dayjs, normalizeToolCurrency, XLSX, PO_ENTITY_META, numToChinese, purchaseLineDeliveryDate, purchaseLineSourceKey,
     formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts,
     api: { post: vi.fn(async () => ({ data: { id: 2, po_no: '20269002', item_count: 2 } })), get: vi.fn(async () => ({ data: [] })) },
     selectedOrders: [1, 2].map(id => ({ id, po_no: `2026900${id}`, status: 'draft', supplier: 'Supplier', order_date: `2026-10-${18 + id}` })),
@@ -37,6 +38,15 @@ function context(overrides: Record<string, unknown> = {}) {
 }
 
 describe('purchase merge page flow', () => {
+  it.each([true, false])('blocks unverified foreign prices in RMB contracts (batch=%s)', async batch => {
+    const order = { id: 9, po_no: '2026900219', items: [{ price: 0.25, currency: 'US$', purchase_qty: 12 }] }
+    const c = context({ order, form: { getFieldsValue: () => order }, items: order.items })
+    const build = () => runInContext(batch ? 'buildContractSheet(order)' : 'buildContractSheet()', c)
+    await expect(build()).rejects.toThrow(/外币/)
+    order.items[0].currency = 'CNY'
+    expect((await build()).entity).toBe('HSY')
+  })
+
   it('previews the whole-order date and exports it without replacing the original source dates', async () => {
     const lines = [1, 2].map(id => ({ product_code: '35874', material_name: 'FSC', purchase_qty: 10, price: 1,
       ship_unit: 'PCE', source_po_no: `2026900${id}`, source_delivery_date: `2026-10-${22 + id}` }))

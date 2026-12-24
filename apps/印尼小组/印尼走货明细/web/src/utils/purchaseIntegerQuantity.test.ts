@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import dayjs from 'dayjs'
+import { normalizeToolCurrency } from './toolPrice'
 import { expect, it, vi } from 'vitest'
 
 const page = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('PurchasePage.tsx', page, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['spoilageRate', 'roundPurchaseQuantity', 'applyAutoSpoilage', 'patchPoItem', 'restoreSavedSpoilage', 'shipQuantity', 'save']
+const names = ['isHsyOrder', 'hsyLine', 'foreignPrice', 'spoilageRate', 'roundPurchaseQuantity', 'applyAutoSpoilage', 'patchPoItem', 'restoreSavedSpoilage', 'shipQuantity', 'save']
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) functions.push(node.getText(tree))
@@ -103,6 +104,7 @@ it('采购量取整不截断千克/吨走货重量', () => {
 
 it.each([
   { creating: true, status: 'draft', received: 0, expected: 2500 },
+  { creating: true, status: 'draft', received: 0, expected: 2500, hsy: true },
   { creating: false, status: 'draft', received: 0, expected: 2500 },
   { creating: false, status: 'draft', received: 1, expected: 2500.01 },
   { creating: false, status: 'received', received: 1, expected: 2500.01 },
@@ -116,8 +118,8 @@ it.each([
   const item = { purchase_qty: quantity, qty: quantity, received_qty: scenario.received, price: 0.63, ship_unit: 'KGM' }
   const api = { post: vi.fn(async (..._args: any[]) => ({ data: { id: 1 } })), put: vi.fn(async (..._args: any[]) => ({})) }
   const context = createContext({
-    items: [item], api, dayjs, creating: scenario.creating, editing: { id: 1, status: scenario.status },
-    form: { validateFields: async () => ({ po_no: 'TEST', status: scenario.status }) },
+    items: [item], api, dayjs, normalizeToolCurrency, creating: scenario.creating, editing: { id: 1, status: scenario.status },
+    form: { validateFields: async () => ({ po_no: scenario.hsy ? '2026900219' : 'TEST', status: scenario.status }) },
     loadPurchaseMaterialCandidates: async () => ({ materials: [], profiles: [] }),
     autoLinkPurchaseMaterials: (items: unknown[]) => ({ items, linked: 0, issues: [] }),
     setItems: vi.fn(), setEditing: vi.fn(), setCreating: vi.fn(), load: vi.fn(),
@@ -129,5 +131,6 @@ it.each([
   const calls = scenario.creating ? api.post.mock.calls : api.put.mock.calls
   expect(calls).toHaveLength(1)
   expect(calls[0][1].items[0]).toMatchObject({ purchase_qty: scenario.expected, qty: scenario.expected, price: 0.63 })
+  if (scenario.hsy) expect(calls[0][1].items[0].currency).toBe('¥')
   expect(item.purchase_qty).toBe(quantity)
 })

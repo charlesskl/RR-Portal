@@ -1164,3 +1164,89 @@ test('a new delivery starts blank and later rows reuse numbers entered after OCR
   if(number==='000100'){x.b.ctx.openAddModal();x.upload('next');}
  }
 });
+
+test('changing from a delivery queue to one item never saves a new number into the previous delivery',async()=>{
+  for (const continueEntry of [false,true]) {
+    const x=customerHistoryFixture(), original=skuResponse();
+    original.fields.deliveryNo='OLD-100';
+    x.responses.push(original);await x.b.ctx.startOcr();x.b.ctx.applyOcrToForm();
+    assert.equal(x.b.ctx.saveRecord(),true);
+    const previous=x.b.ctx.__qcQueue;
+    x.upload('next-delivery');
+    const next=valid('P-MISSING');next.fields.deliveryNo='NEW-200';next.fields.customer='Document';
+    x.responses.push(next);await x.b.ctx.startOcr();
+    x.b.ctx.confirm=()=>false;
+    assert.equal(x.b.ctx.applyOcrToForm(),false);
+    assert.equal(x.b.ctx.__qcQueue,previous);
+    assert.equal(previous.idx,1);
+    assert.deepEqual(['f_deliveryNo','f_productNo','f_client'].map(x.value),['OLD-100','P-LAST','Last']);
+    x.b.ctx.confirm=()=>true;
+    x.b.ctx.applyOcrToForm();
+    assert.deepEqual(['f_deliveryNo','f_productNo','f_client'].map(x.value),['NEW-200','P-MISSING','Document']);
+    assert.equal(x.b.elements.get('modalTitle').textContent,'新增验货记录');
+    assert.equal(x.b.ctx.saveRecord({continueEntry}),true);
+    assert.equal(x.b.ctx.__qcQueue,null);
+    assert.equal(previous.idx,1);
+    assert.equal(previous.common.deliveryNo,'OLD-100');
+    assert.deepEqual(x.b.json('state.records.slice(-2).map(r=>[r.deliveryNo,r.productNo])'),
+      [['OLD-100','P-FIRST'],['NEW-200','P-MISSING']]);
+  }
+});
+
+test('a deliberately erased first SKU stays blank on apply and does not restore a wrong customer',async()=>{
+  const x=customerHistoryFixture(),r=skuResponse();r.fields.customer='Document';
+  x.responses.push(r);await x.b.ctx.startOcr();
+  x.b.run("setVal('ocrProductNo','');refreshOcrCustomerPreview()");
+  assert.equal(x.value('ocrClient'),'Document');
+  x.b.ctx.applyOcrToForm();
+  assert.deepEqual(['f_productNo','f_client'].map(x.value),['','Document']);
+});
+
+test('a manual-only preview matches the corrected SKU until the operator chooses a customer',()=>{
+  const x=customerHistoryFixture();
+  x.b.run("setVal('ocrProductNo','P-FIRST');refreshOcrCustomerPreview()");
+  assert.equal(x.value('ocrClient'),'First');
+  x.b.ctx.applyOcrToForm();
+  x.b.run("setVal('f_productNo','P-LAST');onProductNoChange()");
+  assert.equal(x.value('f_client'),'Last');
+  x.b.run("setVal('f_client','Manual');syncEntryChoice('f_client');setVal('f_productNo','P-FIRST');onProductNoChange()");
+  assert.equal(x.value('f_client'),'Manual');
+});
+
+test('clearing a parsed text delivery without an image releases the previous customer',()=>{
+  const x=customerHistoryFixture();
+  x.b.ctx.clearOcr();
+  x.b.run("window.__qcAiResult={common:{customer:'Document'},items:[]};setVal('ocrClient','Manual');syncEntryChoice('ocrClient')");
+  assert.equal(x.value('ocrClient'),'Manual');
+  x.b.ctx.clearOcr();
+  assert.equal(x.value('ocrClient'),'');
+  x.b.run("setVal('ocrProductNo','P-LAST');refreshOcrCustomerPreview()");
+  assert.equal(x.value('ocrClient'),'Last');
+});
+
+test('a completed delivery cannot be reapplied from stale fields after either save action',async()=>{
+  for(const continueEntry of [false,true]) for(const multiple of [false,true]){
+    const x=customerHistoryFixture(),r=multiple?skuResponse():valid('P-FIRST');
+    r.fields.deliveryNo='DONE-100';
+    x.responses.push(r);await x.b.ctx.startOcr();x.b.ctx.applyOcrToForm();
+    for(let i=0;i<r.fields.items.length;i++){
+      assert.equal(x.value('ocrDeliveryNo'),'DONE-100');
+      assert.equal(x.b.ctx.saveRecord({continueEntry}),true);
+    }
+    if(!continueEntry)x.b.ctx.openAddModal();
+    assert.equal(x.b.ctx.__qcAiResult,null);
+    assert.deepEqual(['ocrDeliveryNo','ocrProductNo','ocrOrderNo','ocrRawText'].map(x.value),['','','','']);
+    assert.equal(x.b.ctx.applyOcrToForm(),false);
+  }
+});
+
+test('finishing the applied queue keeps a different document being reviewed',async()=>{
+  const x=customerHistoryFixture(),r=skuResponse();r.fields.deliveryNo='OLD-300';
+  x.responses.push(r);await x.b.ctx.startOcr();x.b.ctx.applyOcrToForm();
+  x.upload('another');const next=valid('P-LAST');next.fields.deliveryNo='NEXT-400';
+  x.responses.push(next);await x.b.ctx.startOcr();
+  for(const row of r.fields.items) assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+  assert.equal(x.value('ocrDeliveryNo'),'NEXT-400');
+  assert.equal(x.value('ocrProductNo'),'P-LAST');
+  assert.equal(x.value('ocrClient'),'Last');
+});

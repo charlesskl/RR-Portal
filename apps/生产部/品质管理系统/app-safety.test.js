@@ -121,8 +121,10 @@ test('AI OCR carries the PO number through single and queued entry', () => {
 test('clearing OCR also clears the PO number', () => {
   const cleared = [];
   let canceled = 0;
+  const selection = {client:'Manual',type:'成品'};
   const applyButton = { textContent: '应用 2 条（逐条录入）' };
   const context = {
+    currentEntrySelection: () => selection,
     _ocrImageFile: null,
     _ocrImageRevision: 0,
     _ocrOriginalImage: 'synthetic-original',
@@ -143,6 +145,7 @@ test('clearing OCR also clears the PO number', () => {
 
   clearOcr();
 
+  assert.deepEqual(selection,{type:'成品'});
   assert.ok(cleared.includes('ocrOrderNo'));
   assert.equal(canceled, 1);
   assert.equal(context._ocrImageRevision, 1);

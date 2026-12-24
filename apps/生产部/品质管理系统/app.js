@@ -3112,6 +3112,8 @@ function getOcrEntryChoices(recognized = {}) {
 }
 function _applyEntryDefaults() {
   _entrySelection = null;
+  // 保存关闭后保留原文可查，另开新增时才移除上一张已全数录入的单据。
+  if (!window.__qcQueue && window.__qcAiResult?.completed && !window.__qcOcrTextNeedsParsing) clearOcr();
   const defaults = getEntryDefaults();
   setVal('f_client', '');
   if (Object.hasOwn(defaults, 'processType')) setVal('f_processType', defaults.processType);
@@ -3408,7 +3410,7 @@ function handleOcrFile(file) {
 /* 清空图片和识别结果 */
 function clearOcr() {
   _cancelOcrWork();
-  if (_ocrImageFile) delete currentEntrySelection().client;
+  if (_ocrImageFile || window.__qcAiResult) delete currentEntrySelection().client;
   _ocrImageFile = null;
   _ocrOriginalImage = '';
   _ocrImageAngle = 0;
@@ -3710,8 +3712,10 @@ function reviewedOcrCustomer() {
   const result = window.__qcAiResult;
   const value = getVal('ocrClient');
   const documentCustomer = result?.common?.customer || '';
-  const manual = Object.hasOwn(currentEntrySelection(), 'client') ||
-    value !== (result?.previewCustomer ?? documentCustomer);
+  // 手填核对区也有货号联想，自动预览的客户不能锁定为人工选择。
+  const preview = result ? (result.previewCustomer ?? documentCustomer)
+    : getClientByProductNo(getVal('ocrProductNo'));
+  const manual = Object.hasOwn(currentEntrySelection(), 'client') || value !== preview;
   return {customerManual:manual, customer:manual ? value : documentCustomer};
 }
 function applyOcrCustomer(productNo, source) {

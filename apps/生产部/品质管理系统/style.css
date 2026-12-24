@@ -611,6 +611,11 @@ input:disabled { opacity: .55; cursor: not-allowed; }
 }
 .form-group input[readonly] { color: var(--text-dim); cursor: default; }
 .form-group select option { background: var(--bg-panel); }
+/* 窄屏上，AQL 按钮换行，避免挤宽整列及其客户和加工类型下拉框。 */
+html.qc-mobile #panelSingle .form-grid > .form-group { min-width: 0; }
+html.qc-mobile #defectsPanel > div:first-child,
+html.qc-mobile #defectsPanel > div:first-child > span,
+html.qc-mobile #aqlLevelPills { flex-wrap: wrap; row-gap: 4px; }
 .entry-choice { position: relative; }
 .entry-choice input[role="combobox"] { width: 100%; padding-right: 30px; }
 .entry-choice::after {
@@ -627,7 +632,7 @@ input:disabled { opacity: .55; cursor: not-allowed; }
 .entry-choice .open-above { top: auto; bottom: calc(100% + 3px); }
 #processTypeList.many-choices:not([hidden]) {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(clamp(50%, 132px, 100%), 1fr));
 }
 .entry-choice [role="option"] { padding: 5px 12px; line-height: 20px; overflow-wrap: anywhere; cursor: pointer; }
 @media (pointer: coarse) {

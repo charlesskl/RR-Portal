@@ -194,9 +194,25 @@ public partial class PurchaseOrdersController(ISqlConnectionFactory factory) : C
         public string? tomy_po { get; set; }   // 来源排期行的 TOMY PO（用于排期「已下单」关联）
     }
 
+    private static bool IsHsy(string? number) =>
+        System.Text.RegularExpressions.Regex.IsMatch(number?.Trim() ?? "", @"^[0-9]{10}$");
+
+    private static bool IsForeignPrice(PoItemBody line) =>
+        line.price.GetValueOrDefault() != 0 && !string.IsNullOrWhiteSpace(line.currency)
+        && line.currency.Trim().ToUpperInvariant() is not ("¥" or "￥" or "CNY" or "RMB" or "人民币");
+
+    private static bool NormalizeHsy(PoBody body)
+    {
+        if (!IsHsy(body.po_no) || body.items is null) return true;
+        if (body.items.Any(IsForeignPrice)) return false;
+        foreach (var item in body.items) item.currency = "¥";
+        return true;
+    }
+
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] PoBody body)
     {
+        if (!NormalizeHsy(body)) return Conflict(new { error = "华胜益采购单存在外币单价，请核对人民币报价后保存" });
         using var c = factory.Create();
         c.Open();
         using var tx = c.BeginTransaction();
@@ -260,6 +276,7 @@ VALUES (@id, @pc, @mid, @mname, @qty, @price, @cur, @notes,
     [HttpPut("{id:int}")]
     public async Task<IActionResult> Update(int id, [FromBody] PoBody body)
     {
+        if (!NormalizeHsy(body)) return Conflict(new { error = "华胜益采购单存在外币单价，请核对人民币报价后保存" });
         using var c = factory.Create();
         c.Open();
         using var tx = c.BeginTransaction();
@@ -743,6 +760,28 @@ RETURNING id",
         {
             tx.Rollback();
             return NotFound(new { error = "采购单不存在" });
+        }
+        var numberKey = cols.FirstOrDefault(k => k.Equals("po_no", StringComparison.OrdinalIgnoreCase));
+        if (numberKey != null && IsHsy(body[numberKey]?.ToString()))
+        {
+            // Lock and validate the saved lines before changing the currency in the header transaction.
+            var lines = await c.QueryAsync<PoItemBody>(
+                "SELECT id, currency, price FROM po_items WHERE po_id=@id FOR UPDATE", new { id }, tx);
+            var foreign = lines.Where(IsForeignPrice).ToList();
+            if (foreign.Count > 0)
+            {
+                var confirmed = body.TryGetValue("confirmed_hsy_prices", out var value)
+                    && value is JsonElement { ValueKind: JsonValueKind.Array } array
+                    ? array.Deserialize<List<PoItemBody>>() : null;
+                if (confirmed == null || confirmed.Count != foreign.Count ||
+                    foreign.Any(row => !confirmed.Any(x => x.id == row.id && x.currency == row.currency && x.price == row.price)))
+                {
+                    tx.Rollback();
+                    return Conflict(new { error = "外币单价需逐单核对，请刷新后使用修正华胜益编号" });
+                }
+            }
+            await c.ExecuteAsync("UPDATE po_items SET currency='¥' WHERE po_id=@id AND currency IS DISTINCT FROM '¥'", new { id }, tx);
+            cols.Add("items.currency");
         }
         await this.WriteAsync(c, tx, "purchase", "patch", "purchase_order", id,
             $"修改采购单字段：{string.Join("、", cols)}", new { id, fields = cols });

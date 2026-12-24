@@ -1,7 +1,7 @@
 import { normalizeToolCurrency } from '../utils/toolPrice'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  App, Button, Card, Checkbox, Col, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm,
+  Alert, App, Button, Card, Checkbox, Col, DatePicker, Drawer, Form, Input, InputNumber, Modal, Popconfirm,
   Row, Select, Space, Table, Tag, Typography,
 } from 'antd'
 import dayjs from 'dayjs'
@@ -329,6 +329,19 @@ function contractUnitLabel(unit: string | undefined): string {
   return labels[code] || unit || ''
 }
 
+function isHsyOrder(number?: string) {
+  return /^\d{10}$/.test(String(number ?? '').trim())
+}
+
+function foreignPrice(item: PoItem) {
+  return !!Number(item.price) && !!item.currency?.trim() && normalizeToolCurrency(item.currency) !== 'CNY'
+}
+
+function hsyLine(item: PoItem) {
+  // A non-zero foreign price requires explicit review or a new CNY quote.
+  return item.currency === '¥' || foreignPrice(item) ? item : { ...item, currency: '¥' }
+}
+
 function applyQuotePrices(sourceItems: PoItem[], quotes: QuoteRow[], supplier: string, overwrite: boolean, knownCodes: string[] = []) {
   let hit = 0
   const normalizedSupplier = supplier.trim()
@@ -407,6 +420,14 @@ export default function PurchasePage() {
   const [mergeOpen, setMergeOpen] = useState(false)                  // 合并同名 勾选弹窗
   const [mergeSel, setMergeSel] = useState<React.Key[]>([])          // 勾选参与合并的行(索引)
   const [form] = Form.useForm<PoForm>()
+  const hsyOrder = isHsyOrder(Form.useWatch('po_no', form))
+  useEffect(() => {
+    if (!hsyOrder) return
+    setItems(current => {
+      const lines = current.map(hsyLine)
+      return lines.some((line, i) => line !== current[i]) ? lines : current
+    })
+  }, [hsyOrder])
   const deliveryDate = Form.useWatch('delivery_date', form)
   const [applyDeliveryDateAll, setApplyDeliveryDateAll] = useState(false)
   function changeWholeDeliveryDate(value: dayjs.Dayjs | null) {
@@ -1117,35 +1138,47 @@ export default function PurchasePage() {
       const materials = [...new Map([...linked.values(), ...fallbackMaterials].map(m => [m.id, m])).values()]
       const evidence = resolvePurchaseCustoms(savedItems, detail.supplier || '', materials, dictionaries.suppliers || [])
       const oldNo = detail.po_no || ''
-      const newNo = poCorrectHsyNumber(oldNo, evidence.map(row => row.company), purchaseOrderNumbers(all))
-      return { oldNo, newNo, evidence }
+      const newNo = isHsyOrder(oldNo) ? oldNo : poCorrectHsyNumber(oldNo, evidence.map(row => row.company), purchaseOrderNumbers(all))
+      const confirmedPrices = savedItems.filter(foreignPrice).map(({ id, price, currency }) => ({ id, price, currency }))
+      return { oldNo, newNo, evidence, confirmedPrices, needsCurrency: savedItems.some(it => it.currency !== '¥') }
     }
     try {
       const plan = await readPlan()
-      if (plan.oldNo === plan.newNo) { message.info('当前已是华胜益编号，无需修改'); return }
+      if (plan.oldNo === plan.newNo && !plan.needsCurrency) { message.info('当前已是华胜益编号，无需修改'); return }
       Modal.confirm({
-        title: '修正当前采购单为华胜益编号',
-        okText: '确认修改编号', cancelText: '取消',
+        title: '修正华胜益编号及人民币币种',
+        okText: plan.confirmedPrices.length ? '确认原单价为人民币并修正' : '确认修正', cancelText: '取消',
         content: <>
-          <p>{plan.oldNo} → {plan.newNo}</p>
+          <p>{plan.oldNo === plan.newNo ? `保留编号 ${plan.oldNo}` : `${plan.oldNo} → ${plan.newNo}`}</p>
           <div style={{ maxHeight: 180, overflow: 'auto' }}>{plan.evidence.map((row, i) => <p key={i}>{row.source}：{row.company}</p>)}</div>
-          <p>按已保存明细核对，仅修改这张采购单编号。供应商、物料、金额、入库记录及基础资料不变；当前其他未保存编辑不会写入。</p>
-          <p>合同将按新编号使用华胜益主体。现有币种和单价不自动换算，请核对报价后再导出。</p>
+          <p>将已保存明细的币种统一为人民币。仅更新编号和币种，保留单价数值及入库记录。</p>
+          {plan.confirmedPrices.length > 0 && <Alert type="warning" showIcon
+            message="原单价标为外币，系统不会换算汇率。仅在确认下列数值实际为人民币时继续。"
+            description={plan.confirmedPrices.map(x => `明细 ${x.id}（${x.currency} ${x.price}）`).join('、')} />}
         </>,
         onOk: async () => {
           try {
             const latest = await readPlan()
             if (latest.oldNo !== plan.oldNo || latest.newNo !== plan.newNo
+              || JSON.stringify(latest.confirmedPrices) !== JSON.stringify(plan.confirmedPrices)
               || JSON.stringify(latest.evidence) !== JSON.stringify(plan.evidence)) {
               throw new Error('订单、报关资料或可用编号已变化，请取消后重新检查')
             }
-            await api.patch(`/purchase/${id}`, { po_no: plan.newNo })
+            await api.patch(`/purchase/${id}`, { po_no: plan.newNo, confirmed_hsy_prices: plan.confirmedPrices })
             if (purchaseSession.current !== session) { load(); return }
             form.setFieldsValue({ po_no: plan.newNo })
+            setMergeUndo(null)
+            setItems(current => current.map(line =>
+              plan.confirmedPrices.some(x => x.id === line.id && x.price === line.price && x.currency === line.currency)
+                ? { ...line, currency: '¥' } : hsyLine(line)))
             // 单独更正已保存的编号时，其他未保存的编辑仍需提醒。
-            if (originalPurchase.current) originalPurchase.current.header[0] = plan.newNo
+            if (originalPurchase.current) {
+              originalPurchase.current.header[0] = plan.newNo
+              originalPurchase.current.lines = JSON.stringify((JSON.parse(originalPurchase.current.lines) as PoItem[])
+                .map(line => ({ ...line, currency: '¥' })))
+            }
             setEditing(current => current?.id === id ? { ...current, po_no: plan.newNo } : current)
-            message.success(`编号已修改：${plan.newNo}`)
+            message.success(`已同步华胜益编号及人民币币种：${plan.newNo}`)
             load()
           } catch (e: any) {
             message.error(e?.message || '编号修改失败')
@@ -1205,7 +1238,9 @@ export default function PurchasePage() {
         }, (data.status || 'draft') === 'draft')
       })
       originalPurchase.current = purchaseSnapshot(header, openedItems)
-      setItems(openedItems)
+      const lines = isHsyOrder(data.po_no) ? openedItems.map(hsyLine) : openedItems
+      setItems(lines)
+      if (lines.some((line, i) => line !== openedItems[i])) message.info('已将华胜益明细调整为人民币，请核对报价后保存')
       if (openedItems.some((item, index) => item.purchase_qty !== rawItems[index].purchase_qty && rawItems[index].purchase_qty != null))
         message.info('未入库草稿的采购量已四舍五入为整数，请核对金额后保存')
       if (materials.size && materialChanges(openedItems, materials).length) promptMaterialSync(openedItems, materials)
@@ -1227,7 +1262,12 @@ export default function PurchasePage() {
     }
     // Normalize only new/unreceived draft quantities. Historical receipts and
     // shipped orders must not be silently rewritten while editing metadata.
-    let saveItems = items.map(item => {
+    const saveLines = isHsyOrder(v.po_no) ? items.map(hsyLine) : items
+    if (isHsyOrder(v.po_no) && saveLines.some(foreignPrice)) {
+      message.warning('请先套用人民币报价或核对外币单价后再保存')
+      return
+    }
+    let saveItems = saveLines.map(item => {
       if ((!creating && (editing?.status || 'draft') !== 'draft') || Number(item.received_qty) || Number(item.spare_qty)) return item
       const quantity = roundPurchaseQuantity(Math.max(0, Number(item.purchase_qty ?? item.qty ?? ((item.material_qty || 0) + (item.spoilage_qty || 0))) || 0))
       return item.purchase_qty === quantity && item.qty === quantity ? item : { ...item, purchase_qty: quantity, qty: quantity }
@@ -1374,7 +1414,7 @@ export default function PurchasePage() {
         const entity = poDetermineEntity(po.supplier, customs, undefined)
         const newNo = poGenContractNo(existingNos, entity, wcode)
         existingNos.push(newNo)
-        if (newNo === po.po_no) continue   // 已经是新格式
+        if (newNo === po.po_no && !(entity === 'HSY' && det.items?.some(it => it.currency !== '¥'))) continue
         try {
           await api.patch(`/purchase/${po.id}`, { po_no: newNo })
           renamed++
@@ -1739,7 +1779,12 @@ export default function PurchasePage() {
       const { data: quotes } = await api.get<QuoteRow[]>('/quotes/blob')
       const supplier = form.getFieldValue('supplier') as string ?? ''
       if (!supplier) { message.warning('请先填供应商'); return }
-      const priced = applyQuotePrices(items, Array.isArray(quotes) ? quotes : [], supplier, true, productCodes)
+      const hsy = isHsyOrder(form.getFieldValue('po_no'))
+      const candidates = (Array.isArray(quotes) ? quotes : []).filter(q => !hsy || normalizeToolCurrency(q.currency || '¥') === 'CNY')
+      const source = hsy ? items.map(line => ({ ...line, currency: '¥' })) : items
+      const priced = applyQuotePrices(source, candidates, supplier, true, productCodes)
+      if (hsy) priced.items = priced.items.map((line, i) =>
+        line === source[i] ? hsyLine(items[i]) : { ...line, currency: '¥' })
       setItems(priced.items)
       message.success(`已套用报价：${priced.hit}/${items.length} 行`)
     } catch {
@@ -2020,7 +2065,7 @@ export default function PurchasePage() {
             <Button onClick={() => setSchedPickerOpen(true)}>🔗 从排期选</Button>
             <Button onClick={() => setMaterialSelection({ mode: 'append' })}>📦 从物料库选择</Button>
             {!creating && <Button onClick={checkMaterialSync}>🔄 检查货号库更新</Button>}
-            {!creating && <Button onClick={correctHsyNumber}>修正华胜益编号</Button>}
+            {!creating && <Button onClick={correctHsyNumber}>修正华胜益编号及币种</Button>}
             <Button onClick={mergeSameName}>🔀 合并同名</Button>
             <Button onClick={undoMerge} disabled={!mergeUndo}>↩ 取消合并</Button>
             <Button onClick={applyQuotes}>💲 套用报价</Button>
@@ -2126,7 +2171,7 @@ export default function PurchasePage() {
                 <Button type="link" size="small" onClick={() => openLineScheduleLink(i)}>关联排期</Button>
               </Space> },
               { title: '走货期', width: 130, render: (_v, r, i) => fillable(i, 'eta', <Input size="small" value={r.eta} onChange={(e) => patchItem(i, 'eta', e.target.value)} />) },
-              { title: '币种', width: 120, render: (_v, r, i) => fillable(i, 'currency', <Select size="small" value={r.currency || '¥'} options={CURR} onChange={(v) => patchItem(i, 'currency', v)} style={{ width: '100%' }} />) },
+              { title: '币种', width: 120, render: (_v, r, i) => hsyOrder ? (foreignPrice(r) ? <Tag color="red">{r.currency} 待核对</Tag> : '¥ 人民币') : fillable(i, 'currency', <Select size="small" value={r.currency || '¥'} options={CURR} onChange={(v) => patchItem(i, 'currency', v)} style={{ width: '100%' }} />) },
               { title: '备注', width: 200, render: (_v, r, i) => fillable(i, 'notes', <Input size="small" value={r.notes} onChange={(e) => patchItem(i, 'notes', e.target.value)} />) },
               {
                 title: '', width: 50, fixed: 'right',

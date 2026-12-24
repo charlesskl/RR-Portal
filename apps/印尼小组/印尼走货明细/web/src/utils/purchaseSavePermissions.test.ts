@@ -10,7 +10,7 @@ import { normalizeToolCurrency } from './toolPrice'
 // Execute the page's actual save path, not a copy of its permission handling.
 const page = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('PurchasePage.tsx', page, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['save', 'loadPurchaseMaterials', 'loadPurchaseMaterialCandidates', 'applyQuotePrices', 'roundPurchaseQuantity']
+const names = ['isHsyOrder', 'foreignPrice', 'hsyLine', 'applyQuotes', 'save', 'loadPurchaseMaterials', 'loadPurchaseMaterialCandidates', 'applyQuotePrices', 'roundPurchaseQuantity']
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) functions.push(node.getText(tree))
@@ -55,6 +55,45 @@ async function saveWithLookup(failure?: { status: number; path: string }, materi
 }
 
 describe('purchase save with optional material lookup permissions', () => {
+  it.each(['IRRIHS0123', '2026900219'])('confirms and synchronizes saved currency even when the number is unchanged (%s)', async oldNo => {
+    const items = [{ id: 1, currency: 'US$', price: 0 }, { id: 2, currency: 'USD', price: 0.07 }]
+    const patch = vi.fn(), confirm = vi.fn(), setItems = vi.fn()
+    const ctx = createContext({
+      editing: { id: 7 }, creating: false, purchaseSession: { current: 1 }, originalPurchase: { current: null },
+      normalizeToolCurrency, purchaseItemCodes, productCodes: [], setItems, setEditing: vi.fn(), setMergeUndo: vi.fn(),
+      message: { success: vi.fn(), error: vi.fn() }, load: vi.fn(), form: { setFieldsValue: vi.fn() },
+      api: { patch, get: async (path: string) => ({ data: path === '/purchase/7' ? { po_no: oldNo, items } : [] }) },
+      loadPurchaseMaterials: async () => new Map(), resolvePurchaseCustoms: () => [{ company: '华胜益' }],
+      poCorrectHsyNumber: () => '2026900219', purchaseOrderNumbers: () => [],
+      Modal: { confirm }, Alert: 'Alert', React: { createElement: vi.fn(), Fragment: 'fragment' },
+    })
+    const handler = page.slice(page.indexOf('async function correctHsyNumber()'), page.indexOf('async function openEdit('))
+    const js = ts.transpileModule(handler, { compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }).outputText
+    await runInContext(executable + js + '\ncorrectHsyNumber()', ctx)
+    expect(patch).not.toHaveBeenCalled()
+    await confirm.mock.calls[0][0].onOk()
+    expect(patch).toHaveBeenCalledWith('/purchase/7', { po_no: '2026900219', confirmed_hsy_prices: [items[1]] })
+    expect(setItems.mock.calls[0][0](items)).toEqual(items.map(line => ({ ...line, currency: '¥' })))
+  })
+
+  it('repairs zero-priced HSY lines and only replaces foreign prices with matched CNY quotes', async () => {
+    const items = ['A', 'B', 'C'].map((material_name, i) => ({
+      material_name, spec: 'S1', currency: 'US$', price: i, purchase_qty: 5700, product_code: 'SKU',
+    }))
+    const quote = { supplier: 'S', productCode: '共用', matName: 'A', spec: 'S1', currency: '¥', minQty: 1, unitPrice: 0.07 }
+    const setItems = vi.fn()
+    const context = createContext({ items, setItems, productCodes: [], normalizeToolCurrency, purchaseItemCodes,
+      form: { getFieldValue: (k: string) => k === 'po_no' ? '2026900219' : 'S' },
+      api: { get: async () => ({ data: [quote, { ...quote, matName: 'B' }, { ...quote, currency: 'USD', unitPrice: 1 }] }) },
+      message: { success: vi.fn() } })
+    runInContext(executable, context)
+    expect(runInContext("isHsyOrder('IRRIHS0522')", context)).toBe(false)
+    expect(runInContext('hsyLine(items[0])', context).currency).toBe('¥')
+    await runInContext('applyQuotes()', context)
+    expect(setItems.mock.calls[0][0].map((line: typeof items[number]) => [line.currency, line.price]))
+      .toEqual([['¥', 0.07], ['¥', 0.07], ['US$', 2]])
+  })
+
   it('matches the full screw name and specification before selecting a price tier', () => {
     const context = createContext({ purchaseItemCodes, normalizeToolCurrency })
     runInContext(executable, context)

@@ -3158,9 +3158,33 @@ function checkNameWhitelist(fieldId, withToast) {
   }
   return !bad;
 }
+// 为输入框留出间距，按整行计算列表高度，避免末行被底部操作栏截断。
+function entryMenuLayout(box, bounds, viewport, contentHeight, rowHeight) {
+  const above = box.top - Math.max(bounds.top, viewport.offsetTop) - 4;
+  const below = Math.min(bounds.bottom, viewport.offsetTop + viewport.height) - box.bottom - 4;
+  const openAbove = above > below && below < contentHeight + 2;
+  const room = Math.max(0, Math.floor(openAbove ? above : below));
+  const height = rowHeight && room >= rowHeight + 2
+    ? Math.floor((room - 2) / rowHeight) * rowHeight + 2 : room;
+  return {openAbove, height};
+}
 // 已填值只标记当前项。用户实际输入后才按关键字过滤，重新点击恢复完整名单。
 function bindEntryChoices(input, list) {
   let active = null;
+  const panel = input.closest('.modal-body');
+  function positionList() {
+    if (list.hidden || !panel) return;
+    const viewport = window.visualViewport || {offsetTop:0, height:window.innerHeight};
+    const first = list.querySelector('[role="option"]:not([hidden])');
+    const layout = entryMenuLayout(input.getBoundingClientRect(), panel.getBoundingClientRect(),
+      viewport, list.scrollHeight, first?.offsetHeight);
+    list.classList.toggle('open-above', layout.openAbove);
+    list.style.setProperty('--choice-room', layout.height + 'px');
+  }
+  panel?.addEventListener('scroll', positionList, {passive:true});
+  window.addEventListener('resize', positionList);
+  window.visualViewport?.addEventListener('resize', positionList);
+  window.visualViewport?.addEventListener('scroll', positionList);
   function highlight(option) {
     active?.classList.remove('active');
     active = option;
@@ -3184,7 +3208,9 @@ function bindEntryChoices(input, list) {
       if (!item.hidden) count++;
     }
     list.lastElementChild.hidden = count > 0;
+    list.classList.toggle('many-choices', count > 6);
     list.hidden = false;
+    positionList();
     list.scrollTop = 0;
     input.setAttribute('aria-expanded', 'true');
   }

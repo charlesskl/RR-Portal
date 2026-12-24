@@ -432,3 +432,19 @@ test('processing choices combine registered and historic names without placehold
   for (const name of ['车缝','印刷','&lt;test&gt;']) assert.ok(list.innerHTML.includes('>'+name+'<'));
   assert.doesNotMatch(list.innerHTML, />(—|0)</);
 });
+
+test('entry menu fits whole rows between the field and the modal or visible keyboard edge', () => {
+  const layout = loadFunction(appSource, 'entryMenuLayout');
+  const panel = {top:135, bottom:507};
+  const field = {top:323, bottom:359};
+  const viewport = {offsetTop:0, height:600};
+  const tall = layout(field, panel, viewport, 450, 30);
+  assert.equal(tall.openAbove, true);
+  assert.equal(tall.height, 6 * 30 + 2);
+  assert.equal(layout(field, panel, viewport, 60, 30).openAbove, false);
+  const scrolled = {top:180, bottom:216};
+  assert.equal(layout(scrolled, panel, viewport, 450, 30).height, 9 * 30 + 2);
+  const keyboard = layout(field, panel, {offsetTop:180, height:210}, 660, 44);
+  assert.equal(keyboard.openAbove, true);
+  assert.equal(keyboard.height, 3 * 44 + 2);
+});

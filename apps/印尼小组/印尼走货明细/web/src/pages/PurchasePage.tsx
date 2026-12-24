@@ -329,6 +329,16 @@ function contractUnitLabel(unit: string | undefined): string {
   return labels[code] || unit || ''
 }
 
+function ordersForExport(orders: readonly PoSummary[]) {
+  const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+  return [...orders].sort((a, b) => {
+    const left = a.po_no?.trim() || ''
+    const right = b.po_no?.trim() || ''
+    if (!left || !right) return Number(!left) - Number(!right)
+    return collator.compare(left, right)
+  })
+}
+
 function isHsyOrder(number?: string) {
   return /^\d{10}$/.test(String(number ?? '').trim())
 }
@@ -1430,7 +1440,7 @@ export default function PurchasePage() {
     if (!filtered.length) { message.warning('当前没有可导出的 PO'); return }
     const XLSX = await import('xlsx')
     // Fetch all PO details in parallel
-    const details = await Promise.all(filtered.map(p => api.get<PoDetail>(`/purchase/${p.id}`).then(r => r.data).catch(() => null)))
+    const details = await Promise.all(ordersForExport(filtered).map(p => api.get<PoDetail>(`/purchase/${p.id}`).then(r => r.data).catch(() => null)))
     const flat: any[] = []
     for (const po of details.filter(Boolean) as PoDetail[]) {
       const items = po.items ?? []
@@ -1676,7 +1686,7 @@ export default function PurchasePage() {
     try {
       const contracts = []
       // 逐单加载，避免大批导出时同时请求过多物料数据；任何失败均停止导出。
-      for (const summary of filtered) {
+      for (const summary of ordersForExport(filtered)) {
         const { data } = await api.get<PoDetail>(`/purchase/${summary.id}`)
         contracts.push(await buildContractSheet(data))
       }

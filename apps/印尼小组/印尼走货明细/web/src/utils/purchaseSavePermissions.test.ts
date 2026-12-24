@@ -10,7 +10,7 @@ import { normalizeToolCurrency } from './toolPrice'
 // Execute the page's actual save path, not a copy of its permission handling.
 const page = readFileSync(new URL('../pages/PurchasePage.tsx', import.meta.url), 'utf8')
 const tree = ts.createSourceFile('PurchasePage.tsx', page, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const names = ['isHsyOrder', 'foreignPrice', 'hsyLine', 'applyQuotes', 'save', 'loadPurchaseMaterials', 'loadPurchaseMaterialCandidates', 'applyQuotePrices', 'roundPurchaseQuantity']
+const names = ['ordersForExport', 'isHsyOrder', 'foreignPrice', 'hsyLine', 'applyQuotes', 'save', 'loadPurchaseMaterials', 'loadPurchaseMaterialCandidates', 'applyQuotePrices', 'roundPurchaseQuantity']
 const functions: string[] = []
 function collect(node: ts.Node) {
   if (ts.isFunctionDeclaration(node) && node.name && names.includes(node.name.text)) functions.push(node.getText(tree))
@@ -194,4 +194,13 @@ describe('purchase save with optional material lookup permissions', () => {
     expect(result.message.warning).not.toHaveBeenCalled()
     expect(result.items).toEqual([original])
   })
+})
+
+it('orders Excel and grouped contract exports by PO number without moving the on-screen rows', () => {
+  const rows = ['IRRIHS10', '2026900219', ' ', 'IRRIHS2', '2026900207', undefined, ' IRRIHS2 ']
+    .map((po_no, id) => ({ id, po_no }))
+  const sorted = runInContext(executable + '\nordersForExport(rows)', createContext({ rows }))
+  expect(sorted.map((row: { id: number }) => row.id)).toEqual([4, 1, 3, 6, 0, 2, 5])
+  expect(rows.map(row => row.id)).toEqual([0, 1, 2, 3, 4, 5, 6])
+  expect(page.match(/ordersForExport\(filtered\)/g)).toHaveLength(2)
 })

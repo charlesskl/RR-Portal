@@ -166,7 +166,7 @@ test('free-text legacy defect notes survive editing without structured rows', ()
   b.ctx.openEditModal(1); b.ctx.saveRecord(); assert.equal(b.json('state.records[0]').defect, 'legacy note');
 });
 
-test('continue entry retains supplier customer process product delivery number type and AQL but clears prior item values', () => {
+test('continue entry clears the customer and item values but keeps process, supplier, product, delivery, type and AQL', () => {
   const b = browser();
   for (const [id,value] of Object.entries({ f_client:'Synthetic Client', f_processType:'Synthetic Process', f_productNo:'P-001',
     f_productName:'Prior Name', f_orderNo:'PO-OLD', f_deliveryNo:'DL-OLD', f_remark:'Prior Note', f_defect:'Prior Defect' })) b.element(id,value);
@@ -174,7 +174,8 @@ test('continue entry retains supplier customer process product delivery number t
   b.ctx._loadDefectRows([defect(2)]); b.ctx.saveRecord({continueEntry:true});
   assert.equal(b.json('state.records[0]').processType, 'Synthetic Process');
   assert.equal(b.json('state.records[0]').deliveryNo, 'DL-OLD');
-  for (const [id,value] of Object.entries({ f_supplier:'Test Supplier', f_client:'Synthetic Client', f_processType:'Synthetic Process',
+  assert.equal(b.json('state.records[0]').client, 'Synthetic Client');
+  for (const [id,value] of Object.entries({ f_supplier:'Test Supplier', f_client:'', f_processType:'Synthetic Process',
     f_productNo:'P-001', f_deliveryNo:'DL-OLD', f_type:'成品', f_aqlLevel:'MAJ 0.65' })) assert.equal(b.elements.get(id).value, value);
   for (const id of ['f_productName','f_orderNo','f_remark','f_defect','f_qty','f_sampleQty']) assert.equal(b.elements.get(id).value, '');
   assert.deepEqual(b.json('_defectRows'), []); assert.deepEqual(b.json('_measRows'), []); assert.equal(b.json('editingId'), null);

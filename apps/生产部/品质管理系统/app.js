@@ -3072,7 +3072,7 @@ function getEntryDefaults() {
     const saved = JSON.parse(localStorage.getItem(key) || '{}');
     if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {};
     const result = {};
-    if (saved.client === '' || customerChoices().includes(saved.client)) result.client = saved.client;
+    // 兼容旧偏好，但不读取上次保存的客户。
     if (saved.processType === '' || getProcessTypeOptions().includes(saved.processType)) result.processType = saved.processType;
     if (['成品','半成品','来料'].includes(saved.type)) result.type = saved.type;
     return result;
@@ -3081,7 +3081,7 @@ function getEntryDefaults() {
 function _rememberEntryDefaults(rec) {
   const key = _entryDefaultsKey();
   if (!key) return;
-  try { localStorage.setItem(key, JSON.stringify({client:rec.client, processType:rec.processType, type:rec.type})); }
+  try { localStorage.setItem(key, JSON.stringify({processType:rec.processType, type:rec.type})); }
   catch (e) { /* 偏好保存失败不影响已经保存的验货记录。 */ }
 }
 // 同一次新增中两个页签共享人工选择。未保存的选择不写入账号偏好。
@@ -3113,10 +3113,10 @@ function getOcrEntryChoices(recognized = {}) {
 function _applyEntryDefaults() {
   _entrySelection = null;
   const defaults = getEntryDefaults();
-  if (Object.hasOwn(defaults, 'client')) setVal('f_client', defaults.client);
+  setVal('f_client', '');
   if (Object.hasOwn(defaults, 'processType')) setVal('f_processType', defaults.processType);
   if (defaults.type) setVal('f_type', defaults.type);
-  renderOcrCustomerOptions(defaults.client || '');
+  renderOcrCustomerOptions('');
   setVal('ocrType', defaults.type || '');
 }
 
@@ -3348,6 +3348,8 @@ function handleOcrFile(file) {
   _cancelOcrWork();
   const revision = _ocrImageRevision;
   const actor = _ocrActorSnapshot();
+  // 更换单据时，不让上一张图片的手动客户覆盖新识别结果。
+  if (_ocrImageFile || window.__qcAiResult) delete currentEntrySelection().client;
   _ocrImageFile = null;
   _ocrOriginalImage = '';
   _ocrImageAngle = 0;
@@ -3380,6 +3382,7 @@ function handleOcrFile(file) {
 /* 清空图片和识别结果 */
 function clearOcr() {
   _cancelOcrWork();
+  if (_ocrImageFile) delete currentEntrySelection().client;
   _ocrImageFile = null;
   _ocrOriginalImage = '';
   _ocrImageAngle = 0;
@@ -3656,17 +3659,48 @@ function _markOcrQuantity(raw, unit = '', weightQuantity = false) {
   }
 }
 function _clearOcrQuantityReview() {
+  _appliedOcrCustomer = null;
   window.__qcOcrFormContext = null;
   window.__qcOcrOrderReview = null;
   const el = document.getElementById('f_qty');
   if (el) { delete el.dataset.ocrApplied; delete el.dataset.ocrNeedsReview; delete el.dataset.ocrDecimalQuantity; el.step = '1'; }
 }
 
+// 核对区只预览首行。自动匹配的名字不能成为其他行的公共客户。
+let _appliedOcrCustomer = null;
+function resolveOcrCustomer(productNo, source) {
+  if (source.customerManual) return source.customer;
+  return getClientByProductNo(String(productNo ?? '').trim()) || source.customer || '';
+}
+function refreshOcrCustomerPreview() {
+  const result = window.__qcAiResult;
+  const manual = currentEntrySelection();
+  const value = Object.hasOwn(manual, 'client') ? manual.client
+    : resolveOcrCustomer(getVal('ocrProductNo'), result?.common || {});
+  if (result) result.previewCustomer = value;
+  renderOcrCustomerOptions(value);
+}
+function reviewedOcrCustomer() {
+  const result = window.__qcAiResult;
+  const value = getVal('ocrClient');
+  const documentCustomer = result?.common?.customer || '';
+  const manual = Object.hasOwn(currentEntrySelection(), 'client') ||
+    value !== (result?.previewCustomer ?? documentCustomer);
+  return {customerManual:manual, customer:manual ? value : documentCustomer};
+}
+function applyOcrCustomer(productNo, source) {
+  const value = resolveOcrCustomer(productNo, source);
+  _appliedOcrCustomer = {customer:source.customer, customerManual:source.customerManual, value};
+  setVal('f_client', value);
+  if (window.__qcAiResult) window.__qcAiResult.previewCustomer = value;
+  renderOcrCustomerOptions(value);
+}
+
 /* 应用 OCR 字段到单条录入表单 */
 function applyOcrToForm() {
   const ocrDate        = document.getElementById('ocrDate')?.value || '';
   const ocrSupplier    = document.getElementById('ocrSupplier')?.value || '';
-  const ocrClient      = document.getElementById('ocrClient')?.value || '';
+  const customerSource = reviewedOcrCustomer();
   const ocrInspDate    = document.getElementById('ocrInspDate')?.value || '';
   const ocrProductNo   = document.getElementById('ocrProductNo')?.value || '';
   const ocrProductName = document.getElementById('ocrProductName')?.value || '';
@@ -3678,7 +3712,8 @@ function applyOcrToForm() {
   /* 显式应用当前来源整组字段；空值不能沿用上一张图片已经带入的单据身份。 */
   setVal('f_date', ocrDate || todayStr());
   setVal('f_supplier', ocrSupplier);
-  setVal('f_client', ocrClient);
+  _appliedOcrCustomer = null;
+  setVal('f_client', '');
   if (ocrInspDate) setVal('f_inspDate', ocrInspDate);
   setVal('f_productNo', ocrProductNo);
   setVal('f_productName', ocrProductName);
@@ -3699,7 +3734,7 @@ function applyOcrToForm() {
   /* 联动：数量触发 AQL 抽样计算，货号触发产品名称联动 */
   if (ocrQty)       onQtyChange();
   if (ocrProductNo) onProductNoChange();
-  setVal('f_client', ocrClient); // 核对值优先于货号触发的历史客户联想。
+  applyOcrCustomer(ocrProductNo, customerSource);
 
   showToast('已将识别结果应用到单条录入，请确认后保存', 'success');
 }
@@ -4132,7 +4167,7 @@ function getMaterialNamesByProductNo(productNo, type) {
 function getClientByProductNo(productNo) {
   if (!productNo) return '';
   const matches = recs()
-    .filter(r => r.productNo === productNo && r.client)
+    .filter(r => String(r.productNo ?? '').trim() === productNo && usableEntryName(r.client))
     .sort((a, b) => (b.date||'').localeCompare(a.date||''));
   return matches.length > 0 ? matches[0].client : '';
 }
@@ -4163,6 +4198,14 @@ function onProductNoChange() {
     }
   }
 
+  /* 批量录入时，修正货号也要重新匹配，但不能覆盖手选或手动清空的客户。 */
+  if (_appliedOcrCustomer) {
+    if (!_appliedOcrCustomer.customerManual && !Object.hasOwn(currentEntrySelection(), 'client') &&
+        clientEl?.value === _appliedOcrCustomer.value) {
+      applyOcrCustomer(no, _appliedOcrCustomer);
+    }
+    return;
+  }
   /* 客户联想 */
   // 批量逐条打开会重置表单，已核对的空客户不能被货号联想重新填上。
   const keepClientBlank = editingId === null &&
@@ -5288,11 +5331,9 @@ function _syncOrderNoNA() {
 function resetSingleEntryFormForNext() {
   editingId = null;
   setText('modalTitle', '新增验货记录');
-  /* 连续录入：保留 供应商/客户/类型（类似手动批量录入，通常同一批），
-     其余字段清空；检验员由 clearForm 默认当前登录账号 */
+  /* 连续录入保留以下公共字段，客户按新记录单独确认。 */
   const _keep = {
     supplier:    getVal('f_supplier'),
-    client:      getVal('f_client'),
     processType: getVal('f_processType'),
     productNo:   getVal('f_productNo'),
     deliveryNo:  getVal('f_deliveryNo'),
@@ -5301,7 +5342,8 @@ function resetSingleEntryFormForNext() {
   };
   clearForm();
   setVal('f_supplier',    _keep.supplier);
-  setVal('f_client',      _keep.client);
+  delete currentEntrySelection().client;
+  renderOcrCustomerOptions('');
   setVal('f_processType', _keep.processType);   /* 连续录入同加工类型居多，保留 */
   setVal('f_productNo',   _keep.productNo);     /* 连续录入同货号居多，保留 */
   setVal('f_deliveryNo',  _keep.deliveryNo);    /* 连续录入常是同一张送货单，保留 */
@@ -5554,7 +5596,6 @@ function saveRecord(options = {}) {
   const wasEditing = editingId !== null;
   if (!wasEditing) {
     _rememberEntryDefaults(rec);
-    renderOcrCustomerOptions(rec.client);
     setVal('ocrType', rec.type);
   }
   if (!continueEntry) closeModalDirect();

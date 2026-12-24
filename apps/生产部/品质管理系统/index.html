@@ -937,14 +937,14 @@
         <div id="ocrItemsPreview" hidden style="margin-top:12px"></div>
         <!-- 4. 字段提取预览（两列）-->
         <div style="margin-top:10px;font-size:11px;color:var(--text-dim)">
-          ⚠ 识别结果仅供参考，请人工确认后再应用到单条录入。
+          客户按每行货号分别匹配。应用前手选客户将用于整批，逐条录入时可单独修改。请核对后再应用。
         </div>
         <div class="ocr-field-grid">
           <div><label class="form-label">来货日期</label><input type="text" id="ocrDate" class="form-input"/></div>
           <div><label class="form-label">检验日期</label><input type="text" id="ocrInspDate" class="form-input"/></div>
           <div><label class="form-label">供应商</label><input type="text" id="ocrSupplier" class="form-input"/></div>
           <div><label class="form-label">客户</label><select id="ocrClient" class="form-input" onchange="syncEntryChoice(this.id)"><option value="">请选择客户</option></select></div>
-          <div><label class="form-label">货号</label><input type="text" id="ocrProductNo" class="form-input"/></div>
+          <div><label class="form-label">货号</label><input type="text" id="ocrProductNo" class="form-input" oninput="refreshOcrCustomerPreview()"/></div>
           <div><label class="form-label">物料名称</label><input type="text" id="ocrProductName" class="form-input"/></div>
           <div><label class="form-label">送货单号</label><input type="text" id="ocrDeliveryNo" class="form-input"/></div>
           <div><label class="form-label">PO号</label><input type="text" id="ocrOrderNo" class="form-input"/></div>
@@ -979,8 +979,8 @@
 <script src="report_export.js"></script>
 <script src="qa-application.js?v=20261216-blank-report-number"></script>
 <script src="qc-backend.js?v=20261210-compact-record-draft"></script><!-- 后端同步层：必须在 app.js 之前 -->
-<script src="app.js?v=20261223-shared-choices"></script>
-<script src="ai-ocr.js?v=20261223-shared-choices"></script><!-- AI(百炼)识别，劫持 startOcr -->
+<script src="app.js?v=20261224-sku-customer"></script>
+<script src="ai-ocr.js?v=20261224-delivery-rows"></script><!-- AI(百炼)识别，劫持 startOcr -->
 <script src="mobile.js"></script><!-- 移动端侧栏抽屉交互 -->
 <script>
 /* 切换系统下拉：点击页面其它位置时收起 */

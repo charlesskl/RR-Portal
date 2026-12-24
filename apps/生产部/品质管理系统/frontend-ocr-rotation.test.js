@@ -787,36 +787,36 @@ function openWithDefaults(x){x.b.ctx.openAddModal();x.b.run('_applyEntryDefaults
 
 test('new-entry defaults remember only the last successfully saved metadata, not cancellation or failed saves',()=>{
  const x=fixture();savePreferredEntry(x);
- assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ assert.deepEqual(openWithDefaults(x),['','车缝','来料']);
  assert.equal(x.value('f_productNo'),'');assert.equal(x.value('f_deliveryNo'),'');assert.equal(x.value('f_qty'),'');
  x.b.elements.get('f_client').value='Client B';x.b.elements.get('f_type').value='成品';x.b.ctx.closeModalDirect();
- assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ assert.deepEqual(openWithDefaults(x),['','车缝','来料']);
  x.b.elements.get('f_supplier').value='Test Supplier';x.b.elements.get('f_client').value='Client B';x.b.elements.get('f_qty').value='12';x.b.setQuota(true);
- assert.equal(x.b.ctx.saveRecord(),false);x.b.setQuota(false);assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
- savePreferredEntry(x,'Client B','注塑','半成品');assert.deepEqual(openWithDefaults(x),['Client B','注塑','半成品']);
+ assert.equal(x.b.ctx.saveRecord(),false);x.b.setQuota(false);assert.deepEqual(openWithDefaults(x),['','车缝','来料']);
+ savePreferredEntry(x,'Client B','注塑','半成品');assert.deepEqual(openWithDefaults(x),['','注塑','半成品']);
 });
 
 test('remembered choices remain scoped to the verified account and company',()=>{
  const x=fixture();savePreferredEntry(x);
  x.b.ctx.__QC_AUTH.user.username='another-user';assert.deepEqual(openWithDefaults(x),['','','成品']);
  savePreferredEntry(x,'Client B','注塑','半成品');
- x.b.ctx.__QC_AUTH.user.username='synthetic-ui-admin';assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ x.b.ctx.__QC_AUTH.user.username='synthetic-ui-admin';assert.deepEqual(openWithDefaults(x),['','车缝','来料']);
  x.b.ctx.__QC_COMPANY='other-company';x.b.ctx.__QC_AUTH.company='other-company';assert.deepEqual(openWithDefaults(x),['','','成品']);
  x.b.ctx.__QC_COMPANY='synthetic-company';assert.deepEqual(x.b.json('getEntryDefaults()'),{});
- x.b.ctx.__QC_AUTH.company='synthetic-company';assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ x.b.ctx.__QC_AUTH.company='synthetic-company';assert.deepEqual(openWithDefaults(x),['','车缝','来料']);
 });
 
 test('editing historical records does not replace new-entry defaults, and explicit blank choices can be remembered',()=>{
  const x=fixture();savePreferredEntry(x);
  x.b.ctx.openAddModal();x.b.run("editingId=state.records[0].id");
  for(const [id,value] of Object.entries({f_supplier:'Test Supplier',f_client:'Client B',f_processType:'注塑',f_type:'半成品',f_qty:'12'}))x.b.elements.get(id).value=value;
- assert.equal(x.b.ctx.saveRecord(),true);assert.deepEqual(openWithDefaults(x),['Client A','车缝','来料']);
+ assert.equal(x.b.ctx.saveRecord(),true);assert.deepEqual(openWithDefaults(x),['','车缝','来料']);
  savePreferredEntry(x,'','','成品');assert.deepEqual(openWithDefaults(x),['','','成品']);
 });
 
-test('OCR missing metadata uses remembered choices while new recognition and manual selections take priority',async()=>{
+test('OCR without a customer stays blank while type preferences and current document selections still apply',async()=>{
  const x=fixture();savePreferredEntry(x);x.upload();x.responses.push(valid());await x.b.ctx.startOcr();
- assert.equal(x.value('ocrClient'),'Client A');assert.equal(x.value('ocrType'),'来料');
+ assert.equal(x.value('ocrClient'),'');assert.equal(x.value('ocrType'),'来料');
  x.upload('next');const response=valid();response.fields.customer='Client B';response.fields.type='半成品';x.responses.push(response);await x.b.ctx.startOcr();
  assert.equal(x.value('ocrClient'),'Client B');assert.equal(x.value('ocrType'),'半成品');
  x.b.elements.get('ocrClient').value='';x.b.elements.get('ocrType').value='成品';x.b.ctx.applyOcrToForm();
@@ -888,7 +888,7 @@ test('sign-out clears batch previews, images and active queues before another ac
   }
 });
 
-test('each successful queue save carries the latest customer and process, including a deliberate clear',async()=>{
+test('queue keeps the document customer and only carries changes to process and type',async()=>{
  const x=fixture();x.upload();x.responses.push(selectableResponse());await x.b.ctx.startOcr();
  reviewFields(x,'Lifelines');x.b.ctx.applyOcrToForm();
  x.b.run("getCustomerOptions=()=>['Lifelines','JP'];getProcessTypeOptions=()=>['装配','车缝']");
@@ -901,17 +901,17 @@ test('each successful queue save carries the latest customer and process, includ
  assert.equal(x.b.ctx.__qcQueue.common.customer,'Lifelines');
  edit('JP','车缝');
  assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
- assert.deepEqual(current(),['JP','车缝','P-NOTE','2']);
+ assert.deepEqual(current(),['Lifelines','车缝','P-NOTE','2']);
  edit('','');
  assert.equal(x.b.ctx.saveRecord(),true);
- assert.deepEqual(current(),['','','P-LAST','300']);
+ assert.deepEqual(current(),['Lifelines','','P-LAST','300']);
  edit('Lifelines','装配');
  assert.equal(x.b.ctx.saveRecord(),true);
  assert.deepEqual(x.b.json('state.records.map(r=>[r.client,r.processType])'),[['JP','车缝'],['',''],['Lifelines','装配']]);
  assert.equal(x.b.ctx.__qcQueue,null);
 });
 
-test('manual customer and type mirror across tabs, survive recognition, and transfer to the next item',async()=>{
+test('manual choices mirror across tabs but only type changes transfer to the next item',async()=>{
  const x=fixture();
  x.b.run("checkNameWhitelist=()=>true; getCustomerOptions=()=>['Lifelines','CareFocus']");
  const change=(id,value)=>{x.b.elements.get(id).value=value;x.b.ctx.syncEntryChoice(id);};
@@ -930,7 +930,7 @@ test('manual customer and type mirror across tabs, survive recognition, and tran
  change('f_client','Lifelines'); change('f_type','来料');
  both('Lifelines','来料');
  assert.equal(x.b.ctx.saveRecord(),true);
- both('Lifelines','来料');
+ both('CareFocus','来料');
  assert.equal(x.value('f_productNo'),'P-LAST');
  change('ocrClient',''); change('ocrType','半成品');
  both('','半成品');
@@ -949,9 +949,9 @@ test('unsaved tab choices cannot leak into other sessions, new entries or edited
  x.b.ctx.__QC_COMPANY='synthetic-company';
  x.b.ctx.closeModalDirect();
  openWithDefaults(x);
- assert.equal(x.value('ocrClient'),'Client A');
+ assert.equal(x.value('ocrClient'),'');
  x.b.run("editingId=1;setVal('f_client','Client B');syncEntryChoice('f_client')");
- assert.equal(x.value('ocrClient'),'Client A');
+ assert.equal(x.value('ocrClient'),'');
 });
 
 function withRealQueueDefaults(x) {
@@ -1015,4 +1015,152 @@ test('a cleared type uses the same incoming-material fallback for one or many re
   x.b.ctx.applyOcrToForm();
   assert.equal(x.value('f_type'), '来料');
   assert.equal(x.value('ocrType'), '来料');
+});
+
+test('a valid legacy customer preference is ignored and the next save drops it',()=>{
+ const x=fixture();savePreferredEntry(x);
+ x.b.run(`localStorage.setItem(_entryDefaultsKey(),JSON.stringify({client:'Client A',processType:'注塑',type:'半成品'}))`);
+ assert.deepEqual(openWithDefaults(x),['','注塑','半成品']);
+ assert.equal(x.value('ocrClient'),'');
+ savePreferredEntry(x,'Client B');
+ assert.deepEqual(x.b.json('JSON.parse(localStorage.getItem(_entryDefaultsKey()))'),{processType:'车缝',type:'来料'});
+ assert.deepEqual(x.b.json('state.records.map(r=>r.client)'),['Client A','Client B']);
+});
+
+test('save and continue resets the customer on both tabs and on the next image',async()=>{
+ const x=fixture();savePreferredEntry(x);openWithDefaults(x);
+ x.b.run("setVal('f_supplier','Test Supplier');setVal('f_qty','20');setVal('f_client','Client B');syncEntryChoice('f_client')");
+ assert.equal(x.value('ocrClient'),'Client B');
+ assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+ assert.deepEqual(['f_client','ocrClient','f_processType','f_type'].map(id=>x.value(id)),['','','车缝','来料']);
+ x.upload();x.responses.push(valid());await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'');
+ x.b.run("setVal('f_client','Client A');syncEntryChoice('f_client')");
+ x.upload('second');const next=valid();next.fields.customer='Client B';x.responses.push(next);await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'Client B');
+ x.b.run("setVal('f_client','Client B');syncEntryChoice('f_client')");
+ x.b.ctx.clearOcr();x.upload('third');x.responses.push(valid());await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'');
+});
+
+function customerHistoryFixture(){
+ const x=fixture();
+ x.b.run(`state.records=[
+  {productNo:'P-FIRST',client:'Older',date:'2026-10-01',status:'approved'},
+  {productNo:'P-FIRST',client:'First',date:'2026-10-03',status:'approved'},
+  {productNo:'P-FIRST',client:'/',date:'2026-10-04',status:'approved'},
+  {productNo:'P-FIRST',client:'Pending',date:'2026-11-08',status:'pending'},
+  {productNo:'P-LAST',client:'Last',date:'2026-10-05',status:'approved'},
+  {productNo:'P-LAST',client:'Rejected',date:'2026-11-09',status:'rejected'}
+ ];getCustomerOptions=()=>['First','Last','Manual','Document'];checkNameWhitelist=()=>true;`);
+ const originalOpen=x.b.ctx.openAddModal;
+ x.b.ctx.openAddModal=()=>{originalOpen();x.b.ctx._applyEntryDefaults();};
+ x.b.run(source('app.js').match(/function onProductNoChange\(\) \{[\s\S]*?\n\}/)[0]);
+ x.upload();
+ return x;
+}
+function skuResponse() {
+ const r=valid();
+ r.fields.items=['P-FIRST','P-LAST','P-MISSING','P-FIRST'].map((productNo,i)=>({productNo,productName:'Test',qty:String(20+i),orderNo:'PO-'+i}));
+ return r;
+}
+test('automatic preview is not a shared customer: match each SKU against approved history only',async()=>{
+ const x=customerHistoryFixture();
+ x.responses.push(skuResponse());await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'First');
+ assert.equal(x.b.ctx.__qcAiResult.common.customer,'');
+ x.b.ctx.applyOcrToForm();
+ for(const [i,expected] of ['First','Last','','First'].entries()){
+  assert.deepEqual([x.value('f_client'),x.value('ocrClient')],[expected,expected]);
+  if(i===0){
+   x.b.run("setVal('f_client','Manual');syncEntryChoice('f_client');onTypeChange()");
+   assert.equal(x.value('f_client'),'Manual');
+  }
+  assert.equal(x.b.ctx.saveRecord({continueEntry:i%2===0}),true);
+ }
+ assert.deepEqual(x.b.json('state.records.slice(-4).map(r=>r.client)'),['Manual','Last','','First']);
+});
+test('batch selection and deliberate blank outrank SKU history, including after changing the SKU',async()=>{
+ for(const value of ['Manual','']){
+  const x=customerHistoryFixture();
+  x.responses.push(skuResponse());await x.b.ctx.startOcr();
+  x.b.elements.get('ocrClient').value=value;x.b.ctx.syncEntryChoice('ocrClient');
+  x.b.ctx.applyOcrToForm();
+  x.b.run("setVal('f_productNo','P-LAST');onProductNoChange()");
+  assert.equal(x.value('f_client'),value);
+  assert.equal(x.b.ctx.saveRecord(),true);
+  assert.equal(x.value('f_client'),value);
+  assert.equal(x.value('ocrClient'),value);
+ }
+});
+test('one OCR item follows corrected SKU until manually selected; unmatched uses this document only',async()=>{
+ const x=customerHistoryFixture(),r=valid('P-FIRST');r.fields.customer='Document';
+ x.responses.push(r);await x.b.ctx.startOcr();
+ assert.equal(x.value('ocrClient'),'First');
+ x.b.run("setVal('ocrProductNo','P-LAST');refreshOcrCustomerPreview()");
+ assert.equal(x.value('ocrClient'),'Last');
+ x.b.ctx.applyOcrToForm();assert.equal(x.value('f_client'),'Last');
+ x.b.run("setVal('f_productNo','UNKNOWN');onProductNoChange()");
+ assert.equal(x.value('f_client'),'Document');
+ x.b.run("setVal('f_productNo','P-FIRST');onProductNoChange()");
+ assert.equal(x.value('f_client'),'First');
+ x.b.run("setVal('f_client','Manual');syncEntryChoice('f_client');setVal('f_productNo','P-LAST');onProductNoChange()");
+ assert.equal(x.value('f_client'),'Manual');
+ assert.equal(x.value('ocrClient'),'Manual');
+});
+
+test('deselecting rows recomputes the preview and the last remaining item without overwriting a hand-picked customer',async()=>{
+ const x=customerHistoryFixture();
+ x.responses.push(skuResponse());await x.b.ctx.startOcr();
+ x.b.ctx.setOcrItemIncluded(0,false);
+ assert.equal(x.value('ocrClient'),'Last');
+ x.b.ctx.setOcrItemIncluded(1,false);
+ assert.equal(x.value('ocrClient'),'');
+ x.b.ctx.setOcrItemIncluded(2,false);
+ assert.equal(x.value('ocrClient'),'First');
+ x.b.run("setVal('ocrClient','Manual');syncEntryChoice('ocrClient')");
+ x.b.ctx.setOcrItemIncluded(1,true);
+ x.b.ctx.setOcrItemIncluded(3,false);
+ assert.equal(x.value('ocrClient'),'Manual');
+ x.b.ctx.applyOcrToForm();
+ assert.equal(x.value('f_client'),'Manual');
+ assert.equal(x.value('f_productNo'),'P-LAST');
+});
+
+test('same delivery carries saved corrections to missing or repeated SKUs but preserves different SKUs and row data',async()=>{
+ const x=customerHistoryFixture(),r=skuResponse();
+ r.fields.deliveryNo='DN-OCR';
+ r.fields.items.forEach((row,i)=>{row.productNo=['WRONG','WRONG',' ','P-FIRST'][i];});
+ x.responses.push(r);await x.b.ctx.startOcr();
+ x.b.run("setVal('ocrProductNo','P-FIRST');refreshOcrCustomerPreview()");
+ x.b.ctx.applyOcrToForm();
+ assert.equal(x.value('f_productNo'),'P-FIRST');
+ x.b.run("setVal('f_productNo','P-LAST');onProductNoChange();setVal('f_deliveryNo','000123')");
+ for(let i=0;i<4;i++){
+  const expected=i===3?['P-FIRST','First']:['P-LAST','Last'];
+  assert.deepEqual(['f_productNo','f_client','f_deliveryNo','f_orderNo','f_qty'].map(id=>x.value(id)),
+    [...expected,i<2?'000123':'000124','PO-'+i,String(20+i)]);
+  if(i===1)x.b.run("setVal('f_deliveryNo','000124')");
+  assert.equal(x.b.ctx.saveRecord({continueEntry:i%2===0}),true);
+ }
+ assert.deepEqual(x.b.json('state.records.slice(-4).map(r=>[r.productNo,r.deliveryNo])'),
+   [['P-LAST','000123'],['P-LAST','000124'],['P-LAST','000124'],['P-FIRST','000124']]);
+ assert.equal(x.b.ctx.__qcQueue,null);
+});
+
+test('a new delivery starts blank and later rows reuse numbers entered after OCR',async()=>{
+ const x=customerHistoryFixture();
+ for(const number of ['000100','000200']){
+  const r=skuResponse();r.fields.deliveryNo='';
+  r.fields.items.forEach(row=>{row.productNo='';});
+  x.responses.push(r);await x.b.ctx.startOcr();x.b.ctx.applyOcrToForm();
+  assert.deepEqual([x.value('f_productNo'),x.value('f_deliveryNo')],['','']);
+  x.b.run("setVal('f_productNo','P-FIRST');onProductNoChange()");
+  x.b.elements.get('f_deliveryNo').value=number;
+  for(let i=0;i<4;i++){
+   assert.deepEqual([x.value('f_productNo'),x.value('f_deliveryNo'),x.value('f_client')],['P-FIRST',number,'First']);
+   assert.equal(x.b.ctx.saveRecord({continueEntry:i%2!==0}),true);
+  }
+  if(number==='000100'){x.b.ctx.openAddModal();x.upload('next');}
+ }
 });

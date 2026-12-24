@@ -447,6 +447,8 @@ export default function PurchasePage() {
   }
   const [drawerFull, setDrawerFull] = useState(false)
   const purchaseSession = useRef(0)
+  const currentItems = useRef(items)
+  useEffect(() => { currentItems.current = items }, [items])
   const originalPurchase = useRef<ReturnType<typeof purchaseSnapshot> | null>(null)
   const savingPurchase = useRef(false)
   const [saving, setSaving] = useState(false)
@@ -1148,12 +1150,13 @@ export default function PurchasePage() {
       const materials = [...new Map([...linked.values(), ...fallbackMaterials].map(m => [m.id, m])).values()]
       const evidence = resolvePurchaseCustoms(savedItems, detail.supplier || '', materials, dictionaries.suppliers || [])
       const oldNo = detail.po_no || ''
-      const newNo = isHsyOrder(oldNo) ? oldNo : poCorrectHsyNumber(oldNo, evidence.map(row => row.company), purchaseOrderNumbers(all))
+      const newNo = isHsyOrder(oldNo) ? oldNo.trim() : poCorrectHsyNumber(oldNo, evidence.map(row => row.company), purchaseOrderNumbers(all))
       const confirmedPrices = savedItems.filter(foreignPrice).map(({ id, price, currency }) => ({ id, price, currency }))
       return { oldNo, newNo, evidence, confirmedPrices, needsCurrency: savedItems.some(it => it.currency !== '¥') }
     }
     try {
       const plan = await readPlan()
+      if (purchaseSession.current !== session) return
       if (plan.oldNo === plan.newNo && !plan.needsCurrency) { message.info('当前已是华胜益编号，无需修改'); return }
       Modal.confirm({
         title: '修正华胜益编号及人民币币种',
@@ -1169,12 +1172,13 @@ export default function PurchasePage() {
         onOk: async () => {
           try {
             const latest = await readPlan()
+            if (purchaseSession.current !== session) return
             if (latest.oldNo !== plan.oldNo || latest.newNo !== plan.newNo
               || JSON.stringify(latest.confirmedPrices) !== JSON.stringify(plan.confirmedPrices)
               || JSON.stringify(latest.evidence) !== JSON.stringify(plan.evidence)) {
               throw new Error('订单、报关资料或可用编号已变化，请取消后重新检查')
             }
-            await api.patch(`/purchase/${id}`, { po_no: plan.newNo, confirmed_hsy_prices: plan.confirmedPrices })
+            await api.patch(`/purchase/${id}`, { po_no: plan.newNo, expected_po_no: plan.oldNo, confirmed_hsy_prices: plan.confirmedPrices })
             if (purchaseSession.current !== session) { load(); return }
             form.setFieldsValue({ po_no: plan.newNo })
             setMergeUndo(null)
@@ -1264,6 +1268,7 @@ export default function PurchasePage() {
   }
   async function save() {
     const v = await form.validateFields()
+    if (v.po_no && isHsyOrder(v.po_no)) v.po_no = v.po_no.trim()
     if (!v.po_no) { message.warning('PO 号必填'); return }
     const normalizeDate = (value: unknown) => {
       if (!value) return null
@@ -1426,7 +1431,7 @@ export default function PurchasePage() {
         existingNos.push(newNo)
         if (newNo === po.po_no && !(entity === 'HSY' && det.items?.some(it => it.currency !== '¥'))) continue
         try {
-          await api.patch(`/purchase/${po.id}`, { po_no: newNo })
+          await api.patch(`/purchase/${po.id}`, { po_no: newNo, expected_po_no: det.po_no })
           renamed++
         } catch { failed++ }
       }
@@ -1436,13 +1441,31 @@ export default function PurchasePage() {
   }
 
   // Export the currently-filtered POs to one xlsx (flat row per item with PO header info)
+  async function loadExportOrders(orders: PoSummary[]) {
+    const details: PoDetail[] = []
+    // 限制并发数。Promise.all 按输入顺序返回，不因响应先后打乱单号。
+    for (let i = 0; i < orders.length; i += 6) {
+      const batch = orders.slice(i, i + 6)
+      const loaded = await Promise.all(batch.map(order =>
+        api.get<PoDetail>(`/purchase/${order.id}`).then(r => r.data).catch(() => null)))
+      for (const [index, data] of loaded.entries()) {
+        const order = batch[index]
+        if (!data || data.id !== order.id || data.po_no !== order.po_no || !Array.isArray(data.items)) {
+          message.error(`采购单 ${order.po_no || order.id} 无法读取或单号已变化，未生成文件，请刷新重试`)
+          return null
+        }
+        details.push(data)
+      }
+    }
+    return details
+  }
   async function exportFiltered() {
     if (!filtered.length) { message.warning('当前没有可导出的 PO'); return }
     const XLSX = await import('xlsx')
-    // Fetch all PO details in parallel
-    const details = await Promise.all(ordersForExport(filtered).map(p => api.get<PoDetail>(`/purchase/${p.id}`).then(r => r.data).catch(() => null)))
+    const details = await loadExportOrders(ordersForExport(filtered))
+    if (!details) return
     const flat: any[] = []
-    for (const po of details.filter(Boolean) as PoDetail[]) {
+    for (const po of details) {
       const items = po.items ?? []
       if (!items.length) {
         flat.push({ 'PO号': po.po_no, '供应商': po.supplier, '状态': po.status, '下单日期': po.order_date, '备注': po.notes })
@@ -1480,7 +1503,7 @@ export default function PurchasePage() {
     const XLSX = await import('xlsx-js-style')
     const v = po || form.getFieldsValue()
     const contractItems = po ? (po.items ?? []) : items
-    const poNo = v.po_no || String(po?.id ?? editing?.id)
+    const poNo = v.po_no?.trim() || String(po?.id ?? editing?.id)
     const supplier = v.supplier || ''
     // 实体由 PO 号前缀推断（IRRM→华登全球 / IRRI→华登实业 / 年份→华胜益）
     let entity: PoEntity = 'HD_INDUSTRY'
@@ -1488,6 +1511,9 @@ export default function PurchasePage() {
     else if (/^IRRI/i.test(poNo)) entity = 'HD_INDUSTRY'
     else if (/^\d{4}/.test(poNo)) entity = 'HSY'
     else if (po) throw new Error(`订单 ${poNo} 无法识别采购主体`)
+    if (entity === 'HSY' && contractItems.some(foreignPrice)) {
+      throw new Error(`采购单 ${poNo} 含未核对的外币单价，请先套用人民币报价或修正币种`)
+    }
     const meta = PO_ENTITY_META[entity]
     const today = po?.order_date && dayjs(po.order_date).isValid() ? dayjs(po.order_date).toDate() : new Date()
     const todayStr = today.getFullYear() + '/' + String(today.getMonth() + 1).padStart(2, '0') + '/' + String(today.getDate()).padStart(2, '0')
@@ -1674,8 +1700,9 @@ export default function PurchasePage() {
       XLSX.utils.book_append_sheet(wb, ws, '购销合同')
       downloadPurchaseContractWorkbook(await buildPurchaseContractWorkbook(wb), `${poNo}_${supplier}_购销合同.xlsx`)
       message.success('已导出购销合同')
-    } catch {
-      message.error('导出失败，请确认订单及物料数据可读取后重试')
+    } catch (error) {
+      message.error(error instanceof Error && error.message.includes('外币单价')
+        ? error.message : '导出失败，请确认订单及物料数据可读取后重试')
     }
   }
 
@@ -1685,11 +1712,10 @@ export default function PurchasePage() {
     setExportingContracts(true)
     try {
       const contracts = []
-      // 逐单加载，避免大批导出时同时请求过多物料数据；任何失败均停止导出。
-      for (const summary of ordersForExport(filtered)) {
-        const { data } = await api.get<PoDetail>(`/purchase/${summary.id}`)
-        contracts.push(await buildContractSheet(data))
-      }
+      // 按单号逐单生成合同，避免同时请求过多物料数据。
+      const details = await loadExportOrders(ordersForExport(filtered))
+      if (!details) return
+      for (const data of details) contracts.push(await buildContractSheet(data))
       const wb = combinePurchaseContracts(contracts)
       downloadPurchaseContractWorkbook(await buildPurchaseContractWorkbook(wb), `采购合同_按主体_${dayjs().format('YYYY-MM-DD')}.xlsx`)
       message.success(`已导出 ${contracts.length} 张订单，分为 ${wb.SheetNames.length} 个采购主体工作表`)
@@ -1740,6 +1766,10 @@ export default function PurchasePage() {
   function doMergeSelected() {
     const sel = new Set(mergeSel.map(Number))
     if (sel.size < 2) { message.warning('至少勾选 2 行'); return }
+    if (hsyOrder && items.some((line, i) => sel.has(i) && foreignPrice(line))) {
+      message.warning('勾选的明细含未核对的外币单价，请先套用人民币报价或修正币种')
+      return
+    }
     const splitSet = (s: string | undefined, sep: RegExp) => new Set(String(s || '').split(sep).map(x => x.trim()).filter(Boolean))
     const groups = new Map<string, PoItem[]>(); const order: string[] = []
     items.forEach((it, idx) => {
@@ -1785,11 +1815,19 @@ export default function PurchasePage() {
   // 套用报价：先匹配供应商、完整物料名和规格，再按「具体货号 → 共用 → 空白旧报价」
   // 确定货号组，按采购数量选择阶梯价。
   async function applyQuotes() {
+    const session = purchaseSession.current
+    const poNo = form.getFieldValue('po_no')
+    const supplier = form.getFieldValue('supplier') as string ?? ''
+    if (!supplier) { message.warning('请先填供应商'); return }
     try {
       const { data: quotes } = await api.get<QuoteRow[]>('/quotes/blob')
-      const supplier = form.getFieldValue('supplier') as string ?? ''
-      if (!supplier) { message.warning('请先填供应商'); return }
-      const hsy = isHsyOrder(form.getFieldValue('po_no'))
+      if (purchaseSession.current !== session) return
+      if (poNo !== form.getFieldValue('po_no') || supplier !== form.getFieldValue('supplier')
+          || items !== currentItems.current || savingPurchase.current) {
+        message.warning('采购单已变化，请重新套用报价')
+        return
+      }
+      const hsy = isHsyOrder(poNo)
       const candidates = (Array.isArray(quotes) ? quotes : []).filter(q => !hsy || normalizeToolCurrency(q.currency || '¥') === 'CNY')
       const source = hsy ? items.map(line => ({ ...line, currency: '¥' })) : items
       const priced = applyQuotePrices(source, candidates, supplier, true, productCodes)

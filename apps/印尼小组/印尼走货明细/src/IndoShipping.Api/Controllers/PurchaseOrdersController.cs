@@ -197,13 +197,19 @@ public partial class PurchaseOrdersController(ISqlConnectionFactory factory) : C
     private static bool IsHsy(string? number) =>
         System.Text.RegularExpressions.Regex.IsMatch(number?.Trim() ?? "", @"^[0-9]{10}$");
 
-    private static bool IsForeignPrice(PoItemBody line) =>
-        line.price.GetValueOrDefault() != 0 && !string.IsNullOrWhiteSpace(line.currency)
-        && line.currency.Trim().ToUpperInvariant() is not ("¥" or "￥" or "CNY" or "RMB" or "人民币");
+    private static bool IsForeignPrice(PoItemBody line)
+    {
+        if (line.price.GetValueOrDefault() == 0 || string.IsNullOrWhiteSpace(line.currency)) return false;
+        var normalized = line.currency.Normalize(System.Text.NormalizationForm.FormKC);
+        var code = string.Concat(normalized.Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
+        return code is not ("¥" or "CNY" or "RMB" or "人民币");
+    }
 
     private static bool NormalizeHsy(PoBody body)
     {
-        if (!IsHsy(body.po_no) || body.items is null) return true;
+        if (!IsHsy(body.po_no)) return true;
+        body.po_no = body.po_no!.Trim();
+        if (body.items is null) return true;
         if (body.items.Any(IsForeignPrice)) return false;
         foreach (var item in body.items) item.currency = "¥";
         return true;
@@ -752,29 +758,44 @@ RETURNING id",
         c.Open();
         using var tx = c.BeginTransaction();
         var sets = string.Join(",", cols.Select(k => $"{k}=@{k}"));
+        var numberKey = cols.FirstOrDefault(k => k.Equals("po_no", StringComparison.OrdinalIgnoreCase));
+        var hsy = numberKey != null && IsHsy(body[numberKey]?.ToString());
         var dyn = new DynamicParameters();
-        foreach (var k in cols) dyn.Add(k, ParamValues.Normalize(body[k]));
+        foreach (var k in cols)
+            dyn.Add(k, hsy && k == numberKey ? body[k]!.ToString()!.Trim() : ParamValues.Normalize(body[k]));
         dyn.Add("id", id);
-        var n = await c.ExecuteAsync($"UPDATE purchase_orders SET {sets} WHERE id=@id AND merged_into_id IS NULL", dyn, tx);
+        // Compare in the same UPDATE that locks the header, so a stale
+        // confirmation cannot overwrite another editor's new order number.
+        var condition = "";
+        if (numberKey != null && body.TryGetValue("expected_po_no", out var expected))
+        {
+            condition = " AND po_no=@expected";
+            dyn.Add("expected", expected?.ToString());
+        }
+        var n = await c.ExecuteAsync($"UPDATE purchase_orders SET {sets} WHERE id=@id AND merged_into_id IS NULL{condition}", dyn, tx);
         if (n == 0)
         {
             tx.Rollback();
+            if (condition.Length > 0) return Conflict(new { error = "采购单号已变化，请刷新后重新核对" });
             return NotFound(new { error = "采购单不存在" });
         }
-        var numberKey = cols.FirstOrDefault(k => k.Equals("po_no", StringComparison.OrdinalIgnoreCase));
-        if (numberKey != null && IsHsy(body[numberKey]?.ToString()))
+        if (hsy)
         {
             // Lock and validate the saved lines before changing the currency in the header transaction.
             var lines = await c.QueryAsync<PoItemBody>(
                 "SELECT id, currency, price FROM po_items WHERE po_id=@id FOR UPDATE", new { id }, tx);
             var foreign = lines.Where(IsForeignPrice).ToList();
-            if (foreign.Count > 0)
+            var hasConfirmation = body.TryGetValue("confirmed_hsy_prices", out var value);
+            if (foreign.Count > 0 || hasConfirmation)
             {
-                var confirmed = body.TryGetValue("confirmed_hsy_prices", out var value)
-                    && value is JsonElement { ValueKind: JsonValueKind.Array } array
-                    ? array.Deserialize<List<PoItemBody>>() : null;
+                List<PoItemBody>? confirmed = null;
+                if (value is JsonElement { ValueKind: JsonValueKind.Array } array)
+                {
+                    try { confirmed = array.Deserialize<List<PoItemBody>>(); }
+                    catch (JsonException) { return BadRequest(new { error = "单价确认资料格式不正确" }); }
+                }
                 if (confirmed == null || confirmed.Count != foreign.Count ||
-                    foreign.Any(row => !confirmed.Any(x => x.id == row.id && x.currency == row.currency && x.price == row.price)))
+                    foreign.Any(row => !confirmed.Any(x => x != null && x.id == row.id && x.currency == row.currency && x.price == row.price)))
                 {
                     tx.Rollback();
                     return Conflict(new { error = "外币单价需逐单核对，请刷新后使用修正华胜益编号" });

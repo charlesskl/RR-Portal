@@ -942,11 +942,11 @@
         <div class="ocr-field-grid">
           <div><label class="form-label">来货日期</label><input type="text" id="ocrDate" class="form-input"/></div>
           <div><label class="form-label">检验日期</label><input type="text" id="ocrInspDate" class="form-input"/></div>
-          <div><label class="form-label">供应商</label><input type="text" id="ocrSupplier" class="form-input"/></div>
+          <div><label class="form-label">供应商</label><input type="text" id="ocrSupplier" class="form-input" oninput="refreshOcrCustomerPreview()"/></div>
           <div><label class="form-label">客户</label><select id="ocrClient" class="form-input" onchange="syncEntryChoice(this.id)"><option value="">请选择客户</option></select></div>
           <div><label class="form-label">货号</label><input type="text" id="ocrProductNo" class="form-input" oninput="refreshOcrCustomerPreview()"/></div>
           <div><label class="form-label">物料名称</label><input type="text" id="ocrProductName" class="form-input"/></div>
-          <div><label class="form-label">送货单号</label><input type="text" id="ocrDeliveryNo" class="form-input"/></div>
+          <div><label class="form-label">送货单号</label><input type="text" id="ocrDeliveryNo" class="form-input" oninput="refreshOcrCustomerPreview()"/></div>
           <div><label class="form-label">PO号</label><input type="text" id="ocrOrderNo" class="form-input"/></div>
           <div><label class="form-label">来货数量</label><input type="text" id="ocrQty" class="form-input"/></div>
           <div><label class="form-label">类型</label><select id="ocrType" class="form-input" onchange="syncEntryChoice(this.id)"><option value="">请选择类型</option><option value="成品">成品</option><option value="半成品">半成品</option><option value="来料">来料</option></select></div>
@@ -979,8 +979,8 @@
 <script src="report_export.js"></script>
 <script src="qa-application.js?v=20261216-blank-report-number"></script>
 <script src="qc-backend.js?v=20261210-compact-record-draft"></script><!-- 后端同步层：必须在 app.js 之前 -->
-<script src="app.js?v=20261224-same-delivery"></script>
-<script src="ai-ocr.js?v=20261224-same-delivery"></script><!-- AI(百炼)识别，劫持 startOcr -->
+<script src="app.js?v=20261225-delivery-review"></script>
+<script src="ai-ocr.js?v=20261225-delivery-review"></script><!-- AI(百炼)识别，劫持 startOcr -->
 <script src="mobile.js"></script><!-- 移动端侧栏抽屉交互 -->
 <script>
 /* 切换系统下拉：点击页面其它位置时收起 */

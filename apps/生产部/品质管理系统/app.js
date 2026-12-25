@@ -3700,10 +3700,16 @@ function resolveOcrCustomer(productNo, source) {
   if (source.customerManual) return source.customer;
   return getClientByProductNo(String(productNo ?? '').trim()) || source.customer || '';
 }
+// 切到核对页手填另一单时，自动带入的客户不能被当成操作员手选。
+function sameOcrDelivery() {
+  const source = _appliedOcrCustomer?.continuedFrom;
+  return source && source.supplier === getVal('ocrSupplier') && source.deliveryNo === getVal('ocrDeliveryNo');
+}
 function refreshOcrCustomerPreview() {
   const result = window.__qcAiResult;
   const manual = currentEntrySelection();
   const value = Object.hasOwn(manual, 'client') ? manual.client
+    : sameOcrDelivery() ? _appliedOcrCustomer.value
     : resolveOcrCustomer(getVal('ocrProductNo'), result?.common || {});
   if (result) result.previewCustomer = value;
   renderOcrCustomerOptions(value);
@@ -3712,6 +3718,10 @@ function reviewedOcrCustomer() {
   const result = window.__qcAiResult;
   const value = getVal('ocrClient');
   const documentCustomer = result?.common?.customer || '';
+  if (_appliedOcrCustomer?.continuedFrom && !Object.hasOwn(currentEntrySelection(), 'client')) {
+    if (sameOcrDelivery()) return _appliedOcrCustomer;
+    return {customerManual:false, customer:documentCustomer};
+  }
   // 手填核对区也有货号联想，自动预览的客户不能锁定为人工选择。
   const preview = result ? (result.previewCustomer ?? documentCustomer)
     : getClientByProductNo(getVal('ocrProductNo'));
@@ -3720,7 +3730,8 @@ function reviewedOcrCustomer() {
 }
 function applyOcrCustomer(productNo, source) {
   const value = resolveOcrCustomer(productNo, source);
-  _appliedOcrCustomer = {customer:source.customer, customerManual:source.customerManual, value};
+  _appliedOcrCustomer = {customer:source.customer, customerManual:source.customerManual, value,
+    continuedFrom:source.continuedFrom};
   setVal('f_client', value);
   if (window.__qcAiResult) window.__qcAiResult.previewCustomer = value;
   renderOcrCustomerOptions(value);
@@ -3731,8 +3742,8 @@ function continueDeliveryCustomer(previous) {
   if (!previous?.client || !usableEntryName(previous.deliveryNo) ||
       /^(?:N\/?A|无)$/i.test(previous.deliveryNo) ||
       previous.deliveryNo !== getVal('f_deliveryNo') || previous.supplier !== getVal('f_supplier')) return;
-  applyOcrCustomer('', {customer:previous.client, customerManual:true});
-  _appliedOcrCustomer.continuedFrom = {supplier:previous.supplier, deliveryNo:previous.deliveryNo};
+  applyOcrCustomer('', {customer:previous.client, customerManual:true,
+    continuedFrom:{supplier:previous.supplier, deliveryNo:previous.deliveryNo}});
 }
 
 function onDeliveryIdentityChange() {

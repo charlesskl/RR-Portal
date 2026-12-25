@@ -1297,3 +1297,49 @@ test('changing supplier clears only inherited customers and a manual blank remai
   assert.deepEqual([x.value('f_client'),x.value('ocrClient')],['','']);
  }
 });
+
+test('same delivery queue keeps the corrected supplier with the saved customer on continue',async()=>{
+ const x=customerHistoryFixture(),r=skuResponse();
+ r.fields.deliveryNo='DN-1212';
+ x.responses.push(r);await x.b.ctx.startOcr();x.b.ctx.applyOcrToForm();
+ x.b.run("getSupplierOptions=()=>['Test Supplier','Corrected'];setVal('f_supplier','Corrected');onDeliveryIdentityChange();setVal('f_client','Manual');syncEntryChoice('f_client')");
+ assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+ assert.deepEqual([x.value('f_supplier'),x.value('f_deliveryNo'),x.value('f_productNo'),x.value('f_client')],['Corrected','DN-1212','P-LAST','Manual']);
+ assert.equal(x.b.ctx.saveRecord(),true);
+ assert.deepEqual(x.b.json("state.records.slice(-2).map(r=>[r.supplier,r.client])"),[['Corrected','Manual'],['Corrected','Manual']]);
+});
+
+test('single entry continue must not treat a previously carried client as a manual OCR choice on a different form',()=>{
+ const x=customerHistoryFixture();
+ x.b.run("setVal('f_supplier','Test Supplier');setVal('f_date','2026-12-24');setVal('f_qty','10');setVal('f_deliveryNo','000123');setVal('f_client','Manual');syncEntryChoice('f_client')");
+ assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+ x.b.run("setVal('ocrSupplier','Test Supplier');setVal('ocrDeliveryNo','000124');setVal('ocrQty','5')");
+ x.b.ctx.applyOcrToForm();
+ assert.deepEqual([x.value('f_deliveryNo'),x.value('f_client')],['000124','']);
+});
+
+test('review tab keeps the same delivery customer only for the matching supplier and honors an explicit blank',()=>{
+ for(const blank of [false,true]){
+  const x=customerHistoryFixture();
+  x.b.run("setVal('f_supplier','Test Supplier');setVal('f_date','2026-12-24');setVal('f_qty','10');setVal('f_deliveryNo','000123');setVal('f_client','Manual');syncEntryChoice('f_client')");
+  assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+  x.b.run("setVal('ocrSupplier','Test Supplier');setVal('ocrDeliveryNo','000123');setVal('ocrProductNo','P-LAST');refreshOcrCustomerPreview()");
+  assert.equal(x.value('ocrClient'),'Manual');
+  if(blank)x.b.run("setVal('ocrClient','');syncEntryChoice('ocrClient')");
+  x.b.run("setVal('ocrSupplier','Different');refreshOcrCustomerPreview()");
+  assert.equal(x.value('ocrClient'),blank?'':'Last');
+  x.b.ctx.applyOcrToForm();
+  assert.equal(x.value('f_client'),blank?'':'Last');
+ }
+});
+
+test('applying another scan for the same delivery does not make its inherited first customer a batch default',async()=>{
+ const x=customerHistoryFixture(),r=skuResponse();
+ x.b.run("setVal('f_supplier','Test Supplier');setVal('f_date','2026-12-24');setVal('f_qty','10');setVal('f_deliveryNo','000123');setVal('f_client','Manual');syncEntryChoice('f_client')");
+ assert.equal(x.b.ctx.saveRecord({continueEntry:true}),true);
+ r.fields.deliveryNo='000123';
+ x.responses.push(r);await x.b.ctx.startOcr();x.b.ctx.applyOcrToForm();
+ assert.equal(x.value('f_client'),'Manual');
+ assert.equal(x.b.ctx.saveRecord(),true);
+ assert.deepEqual([x.value('f_productNo'),x.value('f_client')],['P-LAST','Last']);
+});

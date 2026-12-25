@@ -434,7 +434,14 @@
 
   // 应用时快照人工核对值；货号、PO 和数量仍由各明细行提供。
   function reviewedCommon(result) {
-    var common = Object.assign({}, result && result.common, window.reviewedOcrCustomer());
+    var common = Object.assign({}, result && result.common);
+    var customer = window.reviewedOcrCustomer();
+    // 同单续扫只向第一行带入客户，不能改写整批的识别值或后续普通保存的规则。
+    if (customer.continuedFrom) {
+      common.firstCustomer = Object.assign({client:customer.customer}, customer.continuedFrom);
+    } else {
+      Object.assign(common, customer);
+    }
     [['date','ocrDate'],['inspDate','ocrInspDate'],['supplier','ocrSupplier'],['deliveryNo','ocrDeliveryNo'],['type','ocrType']].forEach(function (pair) {
       var input = document.getElementById(pair[1]);
       if (input) common[pair[0]] = input.value;
@@ -445,7 +452,7 @@
     return common;
   }
 
-  function loadQueueItem(q) {
+  function loadQueueItem(q, previous) {
     if (!q || q.idx >= q.items.length) return;
     if (!canSaveOcr(q.context)) return false;
     var it = q.items[q.idx];
@@ -480,6 +487,7 @@
       setV('f_client', c.customer || '');
       setV('ocrClient', c.customer || '');
     }
+    if (previous) window.continueDeliveryCustomer(previous);
     setV('f_processType', c.processType);
     setV('ocrType', c.type || '');
     setT('modalTitle', '新增验货记录（第 ' + (q.idx + 1) + '/' + q.items.length + ' 条）');
@@ -490,7 +498,7 @@
     var firstProductNo = window.__qcAiResult?.previewItem === items[0] ? getVal('ocrProductNo') : undefined;
     window.__qcQueue = { common: common, items: items, firstProductNo: firstProductNo, idx: 0, context: actorContext() };
     toast('共 ' + items.length + ' 条货品，逐条录入', 'info');
-    loadQueueItem(window.__qcQueue);
+    loadQueueItem(window.__qcQueue, common.firstCustomer);
   }
 
   window.invalidateOcrText = function () {
@@ -647,7 +655,7 @@
           return false;
         }
         // 两个保存按钮都可能重置表单，先读取本条选择，保存成功后再沿用。
-        // 客户按各行货号匹配，单行修改不影响其他货品。
+        // 普通保存继续按行匹配。仅“保存并继续录入”允许同单下一行带入本条客户。
         var choices = q && {
           processType: getVal('f_processType'), type: getVal('f_type'),
           previousProductNo: getVal('f_productNo'), deliveryNo: getVal('f_deliveryNo')
@@ -675,9 +683,15 @@
         if (!q) return ret;
         q.idx++;
         if (q.idx < q.items.length) {
+          // 仅从成功保存后保留的表单读取，避免带入校验前的旧客户。
+          var previous = arguments[0] && arguments[0].continueEntry === true ? {
+            supplier: getVal('f_supplier'), deliveryNo: getVal('f_deliveryNo'), client: getVal('f_client')
+          } : null;
+          // 连续录入以保存成功的供应商为准，不能在下一行恢复 OCR 的误识别值。
+          if (previous) choices.supplier = previous.supplier;
           Object.assign(q.common, choices);
           window.__qcQueue = q;
-          loadQueueItem(q);
+          loadQueueItem(q, previous);
         } else {
           window.__qcQueue = null;
           toast(q.items.length + ' 条货品已在本地录入，等待服务器同步', 'info');

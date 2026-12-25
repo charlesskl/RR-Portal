@@ -3700,10 +3700,16 @@ function resolveOcrCustomer(productNo, source) {
   if (source.customerManual) return source.customer;
   return getClientByProductNo(String(productNo ?? '').trim()) || source.customer || '';
 }
+// 切到核对页手填另一单时，自动带入的客户不能被当成操作员手选。
+function sameOcrDelivery() {
+  const source = _appliedOcrCustomer?.continuedFrom;
+  return source && source.supplier === getVal('ocrSupplier') && source.deliveryNo === getVal('ocrDeliveryNo');
+}
 function refreshOcrCustomerPreview() {
   const result = window.__qcAiResult;
   const manual = currentEntrySelection();
   const value = Object.hasOwn(manual, 'client') ? manual.client
+    : sameOcrDelivery() ? _appliedOcrCustomer.value
     : resolveOcrCustomer(getVal('ocrProductNo'), result?.common || {});
   if (result) result.previewCustomer = value;
   renderOcrCustomerOptions(value);
@@ -3712,6 +3718,10 @@ function reviewedOcrCustomer() {
   const result = window.__qcAiResult;
   const value = getVal('ocrClient');
   const documentCustomer = result?.common?.customer || '';
+  if (_appliedOcrCustomer?.continuedFrom && !Object.hasOwn(currentEntrySelection(), 'client')) {
+    if (sameOcrDelivery()) return _appliedOcrCustomer;
+    return {customerManual:false, customer:documentCustomer};
+  }
   // 手填核对区也有货号联想，自动预览的客户不能锁定为人工选择。
   const preview = result ? (result.previewCustomer ?? documentCustomer)
     : getClientByProductNo(getVal('ocrProductNo'));
@@ -3720,10 +3730,30 @@ function reviewedOcrCustomer() {
 }
 function applyOcrCustomer(productNo, source) {
   const value = resolveOcrCustomer(productNo, source);
-  _appliedOcrCustomer = {customer:source.customer, customerManual:source.customerManual, value};
+  _appliedOcrCustomer = {customer:source.customer, customerManual:source.customerManual, value,
+    continuedFrom:source.continuedFrom};
   setVal('f_client', value);
   if (window.__qcAiResult) window.__qcAiResult.previewCustomer = value;
   renderOcrCustomerOptions(value);
+}
+
+// 仅在“保存并继续录入”成功后使用，不写入下次新增的偏好。
+function continueDeliveryCustomer(previous) {
+  if (!previous?.client || !usableEntryName(previous.deliveryNo) ||
+      /^(?:N\/?A|无)$/i.test(previous.deliveryNo) ||
+      previous.deliveryNo !== getVal('f_deliveryNo') || previous.supplier !== getVal('f_supplier')) return;
+  applyOcrCustomer('', {customer:previous.client, customerManual:true,
+    continuedFrom:{supplier:previous.supplier, deliveryNo:previous.deliveryNo}});
+}
+
+function onDeliveryIdentityChange() {
+  const source = _appliedOcrCustomer?.continuedFrom;
+  if (!source || (source.deliveryNo === getVal('f_deliveryNo') && source.supplier === getVal('f_supplier'))) return;
+  // 换单只撤销自动带入的客户，保留手选或主动清空的结果。
+  const inherited = _appliedOcrCustomer.value;
+  _appliedOcrCustomer = null;
+  if (Object.hasOwn(currentEntrySelection(), 'client') || getVal('f_client') !== inherited) return;
+  applyOcrCustomer(getVal('f_productNo'), {});
 }
 
 /* 应用 OCR 字段到单条录入表单 */
@@ -5361,7 +5391,7 @@ function _syncOrderNoNA() {
 function resetSingleEntryFormForNext() {
   editingId = null;
   setText('modalTitle', '新增验货记录');
-  /* 连续录入保留以下公共字段，客户按新记录单独确认。 */
+  /* 连续录入保留公共字段，客户在恢复单号后按本次保存的记录带入。 */
   const _keep = {
     supplier:    getVal('f_supplier'),
     processType: getVal('f_processType'),
@@ -5454,6 +5484,7 @@ function saveRecord(options = {}) {
   if (!getSupplierOptions().includes(supplier)) {
     showToast('供应商「' + supplier + '」不在名单中，请先到「供应商&客户管理」添加后再录入', 'error'); return;
   }
+  onDeliveryIdentityChange();
   const clientVal = getVal('f_client');
   if (clientVal && !getCustomerOptions().includes(clientVal)) {
     showToast('客户「' + clientVal + '」不在名单中，请先到「供应商&客户管理」添加后再录入', 'error'); return;
@@ -5644,6 +5675,7 @@ function saveRecord(options = {}) {
 
   if (continueEntry) {
     resetSingleEntryFormForNext();
+    continueDeliveryCustomer(rec);
   }
   return true;
 }

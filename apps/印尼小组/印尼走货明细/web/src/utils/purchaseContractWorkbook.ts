@@ -1,7 +1,7 @@
 import * as XLSX from 'xlsx-js-style'
 import JSZip from 'jszip'
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom'
-import type { PoEntity } from './poNumber'
+import { PO_ENTITY_META, type PoEntity } from './poNumber'
 import { roundPurchaseContractAmount } from './purchaseAmount'
 export { roundPurchaseContractAmount } from './purchaseAmount'
 
@@ -80,7 +80,153 @@ export function formatPurchaseContractTotals(ws: XLSX.WorkSheet, sumRow: number)
   ws['!rows'][upperRow] = { ...ws['!rows'][upperRow], hpt: Math.max(24, Math.ceil(textWidth / width) * 18 + 6) }
 }
 
-/** 拼接系统生成的独立合同（公式仅引用合同内 D/F/G 列），保留样式和合并区域。 */
+interface HsyContractLine {
+  code: string
+  matName: string
+  spec: string
+  unit: string
+  totalShipQty: number
+  totalPurchaseQty: number
+  totalAmount: number
+}
+
+/** 华胜益购销合同。行号按样表从 1 开始，明细超过预留区时整体下移合计和签章区。 */
+export function buildHsyContractSheet(
+  poNo: string, supplier: string, orderDate: Date | null, deliveryDate: string,
+  lines: HsyContractLine[], unitLabel: (unit: string) => string, quantityDigits: (unit: string) => number,
+) {
+  const meta = PO_ENTITY_META.HSY
+  const first = 13
+  const blank = first + lines.length
+  const sum = Math.max(19, blank + 1)
+  const upper = sum + 1
+  const seal = sum + 14
+  const end = seal + 4
+  const widths = [17, 17, 14.75, 14.75, 14.75, 14.75, 14.75, 14.75]
+  const ws = XLSX.utils.aoa_to_sheet(Array.from({ length: end }, () => Array(8).fill('')))
+  ws['!cols'] = widths.map(width => ({ width }))
+  const heights = [13.5, 13.5, 25.5, 18.75, 18.75, 13.5, 13.5, 22.5, 18, 18, 15.75, 29]
+  const rows = ws['!rows'] = Array.from({ length: end }, (_, i) => ({ hpt: heights[i] ?? 14.25 }))
+  const merges = ws['!merges'] = [
+    'A3:H3', 'A4:H4', 'A5:H5', 'A6:H7', 'B9:E9', 'B10:E10', 'A11:H11',
+    `E${sum}:F${sum}`, `G${upper}:H${upper}`,
+    `B${seal}:E${seal}`, `G${seal}:H${seal}`, `B${seal + 1}:C${seal + 1}`,
+    `G${seal + 1}:H${seal + 1}`, `B${end}:E${end}`, `G${end}:H${end}`,
+  ].map(range => XLSX.utils.decode_range(range))
+  const put = (address: string, value: string | number, formula?: string, format?: string) => {
+    ws[address] = { t: typeof value === 'number' ? 'n' : 's', v: value, f: formula, z: format }
+  }
+  const date = orderDate
+    ? Date.UTC(orderDate.getFullYear(), orderDate.getMonth(), orderDate.getDate()) / 86400000 + 25569
+    : '   年 月 日  '
+  const dateFormat = 'yyyy"年"m"月"d"日";@'
+  put('A3', meta.name)
+  put('A4', meta.addr)
+  put('A5', meta.tel)
+  put('A6', '购销合同')
+  put('A9', '甲方（需方）：')
+  put('B9', meta.name)
+  put('G9', '合同编号：')
+  put('H9', poNo)
+  put('A10', '乙方（供方）：')
+  put('B10', supplier)
+  put('G10', '日期：')
+  put('H10', date, undefined, 'yyyy/m/d')
+  const headers = ['货 号', '货 品 名 称', '规格型号', '数量', '单位', '单 价 (RMB)', '金额', '备 注']
+  headers.forEach((title, i) => put(XLSX.utils.encode_col(i) + 12, title))
+
+  let cents = 0
+  lines.forEach((line, i) => {
+    const r = first + i
+    const unit = unitLabel(line.unit)
+    put('A' + r, line.code)
+    put('B' + r, line.matName)
+    put('C' + r, line.spec)
+    put('E' + r, unit === '千克' ? '公斤' : unit)
+    put('H' + r, '数量：' + Number(line.totalPurchaseQty.toFixed(2)) + 'pcs')
+    setPurchaseContractLineAmounts(ws, r, line.totalShipQty, line.totalAmount, quantityDigits(line.unit), line.unit)
+    // 按样表省略多余的末尾零，保留系统原有的计算精度。
+    if (unit === '千克' || unit === '公斤') ws['D' + r].z = '0.0#'
+    if (ws['F' + r].t === 'n') ws['F' + r].z = '0.0###'
+    cents += Math.round(ws['G' + r].v * 100)
+  })
+  put('A' + blank, '以下空白！')
+  put('B' + blank, '按工程签板生产！')
+  put('E' + sum, '合计')
+  put('G' + sum, cents / 100, `SUM(G${first}:G${sum - 1})`, '"￥"#,##0.00_);[Red]\\("￥"#,##0.00\\)')
+  put('E' + upper, '大写')
+  put('F' + upper, '人民币')
+  put('G' + upper, cents / 100, 'G' + sum, UPPERCASE_AMOUNT_FORMAT)
+
+  const clauses = [
+    `1.乙方保证在 ${deliveryDate || '   年   月   日'}前交货到甲方指定地点；`,
+    '2.单价已含 13 %增值税，月结  90  天；',
+    '3、货物、部件质量及包装物符合国内、目的国的现行最新标准；承担货物的市场终端产品责任。',
+    '',
+    '注意事项：',
+    '甲乙双方经过友好协商，就甲方项目中订购以上清单货物要求外，双方还有如下合同条款遵守：',
+    '一.付款及结算条件:甲方在收到PT ROYAL REGENT INDONESIA货款后与供方结算货款;供方在出货后15天内开出 13 %的增值税发票',
+    '二.包装条款：纸箱打托或更妥当方式；',
+    '三.此单价含税及送货运费；',
+    '四.甲、乙双方签字、盖章后生效。此合同传真件、或扫描档与正本具有相同法律效力；',
+    '五.解决合同纠纷的方式：如有异议，应经双方协商同意；如有异议，同意由东莞市第三人民法院管辖。',
+    '',
+  ]
+  clauses.forEach((text, i) => {
+    const r = upper + 1 + i
+    put('A' + r, text)
+    if (text) merges.push(XLSX.utils.decode_range(`A${r}:H${r}`))
+  })
+  put('A' + seal, '甲方盖章：')
+  put('B' + seal, meta.name, 'B9')
+  put('F' + seal, '乙方盖章：')
+  put('G' + seal, supplier, 'B10')
+  for (const [label, field] of [['A', 'B'], ['F', 'G']]) {
+    put(field + (seal + 1), '（盖章）')
+    put(label + (seal + 2), '经办人：')
+    put(field + (seal + 3), '（签字）')
+    put(label + end, '日期：')
+  }
+  put('B' + end, date, 'H10', dateFormat)
+  put('G' + end, date, 'B' + end, dateFormat)
+
+  // 合并区域不会自动增高，按内容预留长规格、条款和供方签章的换行空间。
+  const textWidth = (s: string) => Array.from(s).reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 2 : 1), 0)
+  const thin = { style: 'thin' }, medium = { style: 'medium' }
+  for (let r = 1; r <= end; r++) {
+    const detail = r >= first && r < blank
+    const clause = r > upper && r < seal
+    const signature = r >= seal
+    if (detail) rows[r - 1].hpt = 48
+    if (r === blank) rows[r - 1].hpt = 28.5
+    if (r === sum || r === upper) rows[r - 1].hpt = 18
+    for (let i = 0; i < 8; i++) {
+      const col = XLSX.utils.encode_col(i)
+      const cell = ws[col + r]
+      const sz = r === 3 ? 20 : r === 4 || r === 5 ? 14 : r === 6 ? 18
+        : r === 9 || r === 10 ? 13 : detail && i === 0 ? 11 : 12
+      let horizontal = 'center'
+      if (r === 9 || r === 10) horizontal = i === 0 || i === 6 ? 'right' : 'left'
+      if (clause || (r === upper && col === 'G')) horizontal = 'left'
+      if (signature && (r === seal || r === end || r === seal + 2)) horizontal = i === 0 || i === 5 ? 'right' : 'left'
+      const border = r >= 12 && r <= upper + 3 ? {
+        left: i === 0 && r <= upper ? medium : thin, right: i === 7 && r <= upper ? medium : thin,
+        top: r === 12 ? medium : thin, bottom: r === upper ? medium : thin,
+      } : undefined
+      cell.s = { font: { name: '等线', sz, bold: true }, alignment: { horizontal, vertical: 'center', wrapText: r >= 12 || r === 10 }, border }
+      // 经办人签字线用下边框，空白单元格也能显示和打印。
+      if (r === seal + 2 && (col === 'B' || col === 'G')) cell.s.border = { bottom: { ...thin, color: { rgb: '000000' } } }
+      if (cell.z) cell.s.numFmt = cell.z
+      if (cell.t !== 's' || !cell.v || r < 10) continue
+      const width = clause ? 112 : (r === 10 || r === seal) && i === 1 ? 55 : r === seal && i === 6 ? 27 : widths[i]
+      const count = cell.v.split('\n').reduce((n: number, part: string) => n + Math.max(1, Math.ceil(textWidth(part) / (width * 0.87))), 0)
+      if (count > 1) rows[r - 1].hpt = Math.min(409, Math.max(rows[r - 1].hpt, count * 16))
+    }
+  }
+  return ws
+}
+
+/** 拼接独立合同，按各自起始行偏移金额、签章和日期公式。 */
 export function combinePurchaseContracts(contracts: { entity: PoEntity; ws: XLSX.WorkSheet }[]) {
   const wb = XLSX.utils.book_new()
   for (const [entity, name] of companySheets) {

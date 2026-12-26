@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as XLSX from 'xlsx-js-style'
 import JSZip from 'jszip'
 import { DOMParser } from '@xmldom/xmldom'
-import { buildPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
+import { buildHsyContractSheet, buildPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
 import { numToChinese } from './poNumber'
 
 describe('采购导出计算精度', () => {
@@ -277,5 +277,79 @@ describe('按采购主体合并合同', () => {
   it('没有订单的主体不产生空表', () => {
     const wb = combinePurchaseContracts([{ entity: 'HD_GLOBAL', ws: contract('IRRMHS0060') }])
     expect(wb.SheetNames).toEqual(['华登全球'])
+  })
+})
+
+describe('华胜益八列人民币合同', () => {
+  const line = { code: 'A01', matName: '材料', spec: '测试规格', unit: 'KGM',
+    totalShipQty: 12.5, totalAmount: 125, totalPurchaseQty: 100 }
+  const sheet = (count: number, supplier = '测试供方') => buildHsyContractSheet(
+    '2026900001', supplier, new Date(2026, 11, 25), '2027年1月8日', Array(count).fill(line), () => '千克', () => 2)
+
+  it('保持样表行列、条款、联动金额和双方签章', async () => {
+    const ws = sheet(1)
+    expect(ws['!ref']).toBe('A1:H37')
+    expect(ws.A3.v).toBe('深圳市华胜益出口贸易有限公司')
+    expect(ws.A6.v).toBe('购销合同')
+    expect(ws.H9.v).toBe('2026900001')
+    expect(ws.B10.v).toBe('测试供方')
+    expect(ws.F12.v).toBe('单 价 (RMB)')
+    expect(ws.E13.v).toBe('公斤')
+    expect(ws.G13).toMatchObject({ f: 'ROUND(D13*F13,2)', v: 125 })
+    expect(ws.A14.v).toBe('以下空白！')
+    expect(ws.G19).toMatchObject({ f: 'SUM(G13:G18)', v: 125 })
+    expect(ws.G20).toMatchObject({ f: 'G19', v: 125 })
+    expect(ws.G20.z).toContain('[DBNum2][$RMB]')
+    expect(ws.A21.v).toContain('2027年1月8日')
+    expect(ws.A27.v).toContain('15天内开出 13 %')
+    expect(ws.A31.v).toContain('东莞市第三人民法院')
+    expect(ws.B33.f).toBe('B9')
+    expect(ws.G33.f).toBe('B10')
+    expect(ws.A35.v).toBe('经办人：')
+    expect(ws.G37.f).toBe('B37')
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, ws, '购销合同')
+    const blob = await buildPurchaseContractWorkbook(book)
+    const saved = XLSX.read(await blob.arrayBuffer(), { type: 'array', cellNF: true }).Sheets['购销合同']
+    expect(saved.G33).toMatchObject({ f: 'B10', v: '测试供方' })
+    expect(saved.B37.f).toBe('H10')
+    expect(saved.G20.z).toContain('[DBNum2]')
+    expect(saved['!merges']?.map(m => XLSX.utils.encode_range(m))).toContain('A6:H7')
+  })
+
+  it('导出的甲乙双方经办人签字线跟随明细增行和合同偏移', async () => {
+    const single = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(single, sheet(1), '购销合同')
+    const combined = combinePurchaseContracts([{ entity: 'HSY', ws: sheet(8) }, { entity: 'HSY', ws: sheet(1) }])
+    for (const [book, rows] of [[single, [35]], [combined, [38, 77]]] as const) {
+      const zip = await JSZip.loadAsync(await (await buildPurchaseContractWorkbook(book)).arrayBuffer())
+      const xml = async (path: string) => new DOMParser().parseFromString(await zip.file(path)!.async('string'), 'application/xml')
+      const cells = Array.from((await xml('xl/worksheets/sheet1.xml')).getElementsByTagName('c'))
+      const styles = await xml('xl/styles.xml')
+      const formats = styles.getElementsByTagName('cellXfs')[0].getElementsByTagName('xf')
+      const borders = styles.getElementsByTagName('borders')[0].getElementsByTagName('border')
+      for (const row of rows) {
+        for (const col of ['B', 'G']) {
+          const cell = cells.find(c => c.getAttribute('r') === col + row)!
+          const format = formats[Number(cell.getAttribute('s'))]
+          const border = borders[Number(format.getAttribute('borderId'))]
+          expect(border.getElementsByTagName('bottom')[0].getAttribute('style')).toBe('thin')
+        }
+      }
+    }
+  })
+
+  it('长单自动增行，合并后第二份的供方、日期及金额只引用本单', () => {
+    const ws = sheet(8)
+    expect(ws.A21.v).toBe('以下空白！')
+    expect(ws.G22).toMatchObject({ f: 'SUM(G13:G21)', v: 1000 })
+    expect(ws['!ref']).toBe('A1:H40')
+    const book = combinePurchaseContracts([{ entity: 'HSY', ws }, { entity: 'HSY', ws: sheet(1, '第二供方') }])
+    const merged = book.Sheets['华胜益']
+    expect(merged.G61.f).toBe('SUM(G55:G60)')
+    expect(merged.G62.f).toBe('G61')
+    expect(merged.G75).toMatchObject({ f: 'B52', v: '第二供方' })
+    expect(merged.B79.f).toBe('H52')
+    expect(merged.G79.f).toBe('B79')
   })
 })

@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx-js-style'
 import { describe, expect, it, vi } from 'vitest'
 import { normalizeToolCurrency } from './toolPrice'
 import { numToChinese, PO_ENTITY_META } from './poNumber'
-import { formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
+import { buildHsyContractSheet, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from './purchaseContractWorkbook'
 import { purchaseLineDeliveryDate, purchaseLineSourceKey } from './purchaseOrderMerge'
 
 // Execute the real page handlers/exporter so UI changes cannot bypass the tested path.
@@ -26,7 +26,7 @@ const executable = ts.transpileModule(functions.join('\n').replace("const XLSX =
 function context(overrides: Record<string, unknown> = {}) {
   const sandbox = createContext({
     dayjs, normalizeToolCurrency, XLSX, PO_ENTITY_META, numToChinese, purchaseLineDeliveryDate, purchaseLineSourceKey,
-    formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts,
+    buildHsyContractSheet, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts,
     api: { post: vi.fn(async () => ({ data: { id: 2, po_no: '20269002', item_count: 2 } })), get: vi.fn(async () => ({ data: [] })) },
     selectedOrders: [1, 2].map(id => ({ id, po_no: `2026900${id}`, status: 'draft', supplier: 'Supplier', order_date: `2026-10-${18 + id}` })),
     mergeTarget: 2, mergingOrders: false, load: vi.fn(), loadPurchaseMaterials: async () => new Map(), resolveProductCode: (x: string) => x,
@@ -38,6 +38,15 @@ function context(overrides: Record<string, unknown> = {}) {
 }
 
 describe('purchase merge page flow', () => {
+  it.each(['IRRIHS0001', 'IRRMHS0001'])('keeps the ten-column USD template for %s', async po_no => {
+    const c = context({ order: { po_no, items: [{ purchase_qty: 5, price: 2, currency: 'US$' }] } })
+    const { ws } = await runInContext('buildContractSheet(order)', c)
+    expect(ws.F9.v).toContain('USD')
+    expect(ws.I9.v).toBe('英文名称')
+    expect(ws.J9.v).toBe('物料编码')
+    expect(ws.G10.v).toBe(10)
+  })
+
   it.each([true, false])('blocks unverified foreign prices in RMB contracts (batch=%s)', async batch => {
     const order = { id: 9, po_no: '2026900219', items: [{ price: 0.25, currency: 'US$', purchase_qty: 12 }] }
     const c = context({ order, form: { getFieldsValue: () => order }, items: order.items })
@@ -56,10 +65,10 @@ describe('purchase merge page flow', () => {
     expect(c.items.map((it: typeof lines[number]) => it.source_delivery_date)).toEqual(['2026-10-23', '2026-10-24'])
     c.order = { id: 1, po_no: '20269001', supplier: 'Supplier', order_date: '2026-10-19', delivery_date: '2026-12-01', items: c.items }
     const { ws } = await runInContext('buildContractSheet(order)', c)
-    expect(ws.H10.v).toBe('数量：10pcs')
-    expect(ws.H11.v).toBe('数量：10pcs')
-    expect(ws.A15.v).toContain('2026年12月1日')
-    expect(ws.G13.v).toBe(20)
+    expect(ws.H13.v).toBe('数量：10pcs')
+    expect(ws.H14.v).toBe('数量：10pcs')
+    expect(ws.A21.v).toContain('2026年12月1日')
+    expect(ws.G19.v).toBe(20)
   })
   it('allows different order dates, opens confirmation without writing, then sends the selected target and IDs', async () => {
     const c = context()
@@ -94,12 +103,12 @@ describe('purchase merge page flow', () => {
       ],
     } })
     const { ws } = await runInContext('buildContractSheet(order)', c)
-    expect(ws.G10.v).toBe(1616)
-    expect(ws.G11.v).toBe(1414)
-    expect(ws.G13.v).toBe(3030)
-    expect(ws.H10.v).toBe('数量：20200pcs')
-    expect(ws.H11.v).toBe('数量：20200pcs')
-    expect(ws.A15.v).toContain('2026年11月1日')
-    expect(ws['!rows'][9].hpt).toBe(45)
+    expect(ws.G13.v).toBe(1616)
+    expect(ws.G14.v).toBe(1414)
+    expect(ws.G19.v).toBe(3030)
+    expect(ws.H13.v).toBe('数量：20200pcs')
+    expect(ws.H14.v).toBe('数量：20200pcs')
+    expect(ws.A21.v).toContain('2026年11月1日')
+    expect(ws['!rows'][12].hpt).toBe(48)
   })
 })

@@ -153,7 +153,7 @@ public partial class PurchaseOrdersController(ISqlConnectionFactory factory) : C
             LEFT JOIN prior_paid pp ON pp.po_item_id=i.id
             WHERE i.po_id=@id
             ORDER BY i.id", new { id, shipmentId=shipment_id })).ToList();
-        var dict = (IDictionary<string, object?>)po!;
+        var dict = new Dictionary<string, object?>((IDictionary<string, object?>)po!);
         dict["items"] = items;
         return Ok(dict);
     }

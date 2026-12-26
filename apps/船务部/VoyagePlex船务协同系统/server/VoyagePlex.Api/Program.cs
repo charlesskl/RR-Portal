@@ -19,10 +19,12 @@ const long multipartRequestLimitBytes = maxEmailBatchBytes + 5L * 1024 * 1024;
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = multipartRequestLimitBytes);
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = multipartRequestLimitBytes);
 
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlite(builder.Configuration.GetConnectionString("Default") ?? "Data Source=voyageplex.db"));
-var mailboxDatabasePath = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(
-    builder.Configuration.GetConnectionString("Default") ?? "Data Source=voyageplex.db").DataSource;
+// EF registers SQLite functions per connection. A recycled connection can still
+// have active statements when concurrent shipment requests release it.
+var sqlite = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(
+    builder.Configuration.GetConnectionString("Default") ?? "Data Source=voyageplex.db") { Pooling = false };
+builder.Services.AddDbContext<AppDbContext>(options => options.UseSqlite(sqlite.ConnectionString));
+var mailboxDatabasePath = sqlite.DataSource;
 var mailboxKeyDirectory = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(mailboxDatabasePath))!, "data-protection-keys"));
 builder.Services.AddDataProtection().SetApplicationName("VoyagePlex.Mailbox").PersistKeysToFileSystem(mailboxKeyDirectory);
 builder.Services.AddEndpointsApiExplorer();

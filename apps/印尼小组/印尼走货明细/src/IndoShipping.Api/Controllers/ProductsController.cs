@@ -44,7 +44,7 @@ public class ProductsController(ISqlConnectionFactory factory) : ControllerBase
             SELECT m.*, i.data_url AS image
             FROM materials m LEFT JOIN images i ON i.id = m.image_id
             WHERE m.product_code=@code ORDER BY m.sort_order, m.id", new { code })).ToList();
-        var dict = (IDictionary<string, object?>)prod!;
+        var dict = new Dictionary<string, object?>((IDictionary<string, object?>)prod!);
         object? moldings = new List<object>();
         if (dict.TryGetValue("moldings", out var raw) && raw is string s && !string.IsNullOrWhiteSpace(s))
         {

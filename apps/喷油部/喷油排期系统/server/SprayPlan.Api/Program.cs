@@ -24,7 +24,8 @@ builder.Services.AddSwaggerGen();
 // 运行时把相对路径解析成绝对路径：server/SprayPlan.Api 上两级 → 仓库根 → prisma/dev.db
 var dbPath = Environment.GetEnvironmentVariable("SPRAYPLAN_DB_PATH")
     ?? Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "..", "prisma", "dev.db"));
-builder.Services.AddDbContext<AppDbContext>(opt => opt.UseSqlite($"Data Source={dbPath}"));
+var sqlite = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false };
+builder.Services.AddDbContext<AppDbContext>(opt => opt.UseSqlite(sqlite.ConnectionString));
 
 // JWT 认证：token 从 HttpOnly Cookie(sprayplan_session) 读取（体验等同现有 iron-session）
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -73,6 +74,18 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     p.WithOrigins("http://localhost:8400").AllowCredentials().AllowAnyHeader().AllowAnyMethod()));
 
 var app = builder.Build();
+
+// Readers in concurrent login and planning requests can keep reading while
+// SQLite commits an audit timestamp or a plan on the same database.
+using (var scope = app.Services.CreateScope())
+{
+    var database = scope.ServiceProvider.GetRequiredService<AppDbContext>().Database;
+    database.OpenConnection();
+    var connection = database.GetDbConnection();
+    using var command = connection.CreateCommand();
+    command.CommandText = "PRAGMA journal_mode=WAL";
+    command.ExecuteScalar();
+}
 
 using (var scope = app.Services.CreateScope())
     await OrderImportReceiptSchema.Ensure(scope.ServiceProvider.GetRequiredService<AppDbContext>());

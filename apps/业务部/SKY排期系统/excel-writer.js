@@ -8,6 +8,7 @@
  * 颜色：新增蓝色，扣数红色提示
  */
 const ExcelJS = require('exceljs');
+const jwcRules = require('./public/jwc-rules');
 
 // exceljs共享公式问题已在 node_modules/exceljs/lib/xlsx/xform/sheet/cell-xform.js 中修复
 
@@ -110,9 +111,8 @@ function inferSeries(partNo) {
   return '三代';
 }
 
-function buildProductLookup(excelPath) {
+function buildProductLookup(raw) {
   const XLSX = require('xlsx');
-  const raw = XLSX.readFile(excelPath);
   const ws = raw.Sheets['名称'];
   if (!ws) return {};
   const data = XLSX.utils.sheet_to_json(ws, { header: 1 });
@@ -292,7 +292,7 @@ function getExistingPOs(raw, type) {
     poCol = 6;  // col 7 "现PO" (0-indexed 6)
   } else if (type === 'jaz_costume') {
     sheets = ['JWC客排', 'JWC仓排'];
-    poCol = 7;  // col 8 "现PO" (0-indexed 7)
+    poCol = -1; // 按表头查现PO
   } else if (type === 'skycastle') {
     sheets = ['一二代排期', '三代排期', '四代排期', '蛋糕系列'];
     poCol = 6;
@@ -304,9 +304,10 @@ function getExistingPOs(raw, type) {
     const ws = raw.Sheets[name];
     if (!ws) continue;
     const data = XLSX_utils.sheet_to_json(ws, { header: 1 });
-    const poIndex = currentSky ? data[0]?.findIndex(value => String(value ?? '').trim() === 'PO号') : poCol;
+    const poIndex = type === 'jaz_costume' ? data[0]?.findIndex(value => String(value ?? '').replace(/\s/g,'') === '现PO')
+      : currentSky ? data[0]?.findIndex(value => String(value ?? '').trim() === 'PO号') : poCol;
     if (poIndex == null || poIndex < 0) continue;
-    for (let i = currentSky ? 1 : 2; i < data.length; i++) {
+    for (let i = currentSky || type === 'jaz_costume' ? 1 : 2; i < data.length; i++) {
       const row = data[i];
       if (!row) continue;
       const v = row[poIndex];
@@ -486,7 +487,7 @@ function detectWorkbookType(raw) {
 }
 
 async function detectType(excelPath) {
-  return detectWorkbookType(require('xlsx').readFile(excelPath));
+  return detectWorkbookType(require('xlsx').readFile(excelPath, {bookSheets:true}));
 }
 
 // ============================================================
@@ -494,11 +495,14 @@ async function detectType(excelPath) {
 // ============================================================
 async function writeToExcel(excelPath, poResults, options = {}) {
   if (typeof excelPath !== 'string') throw new Error('excelPath must be string, got: ' + typeof excelPath);
-  const { type } = await detectType(excelPath);
-  const lookup = buildProductLookup(excelPath);
-
   const XLSX = require('xlsx');
   const raw = XLSX.readFile(excelPath);
+  const { type } = detectWorkbookType(raw);
+  const lookup = buildProductLookup(raw);
+  if (type === 'jaz_costume') {
+    poResults = poResults.map(po => ({ ...po, customerPO: po.customerPO || po.fobNumber || po.poNumber,
+      poNumber: po.internalRef || po.poNumber }));
+  }
   const wb = new ExcelJS.Workbook();
 
   // 从排期里提取已有PO号，区分新单/修改单
@@ -524,9 +528,9 @@ async function writeToExcel(excelPath, poResults, options = {}) {
     return { wb, type };
 
   } else if (type === 'jaz_plastic' || type === 'jaz_costume') {
-    pasteWriteJaz(wb, raw, poResults, lookup, type);
+    pasteWriteJaz(wb, raw, poResults, lookup, type, options.pasteOnly);
     buildDivertSheet(wb, poResults);
-    return { wb, type };
+    return { wb, type, orders: poResults };
 
   } else {
     throw new Error('无法识别排期Excel类型');
@@ -909,9 +913,7 @@ function pasteWriteTomy(wb, raw, poResults, lookup, factory) {
  *   18:船期SO 19:箱唛资料 20:外箱贴纸 21:客贴纸 22:其它客供料 23:包装版本 24:日期码
  *   25:备注 26:单价USD 27:金额USD 28:金额HKD 29:发票号 30:是否入系统 31:系列 32:国家 33:-
  *
- * 列结构 (戏服 客排/仓排 34列):
- *   多了 6:生产车间，其余顺延 +1
- *   24:包装版本 25:是否带塑胶面具 27:备注 28:单价 29:金额USD 30:金额HKD 31:发票号 32:是否入系统 33:国家
+ * 戏服新旧两版表头由 jwc-layout.js 分别读取。
  */
 const JAZ_COLS = {
   plastic: {
@@ -932,22 +934,6 @@ const JAZ_COLS = {
       series: 31, country2: 32, totalCols: 33,
     },
   },
-  costume: {
-    order: {
-      orderDate: 1, shipDate: 2, poVersion: 3, workshop: 4, originalPO: 5, currentPO: 6, partNo: 7,
-      quantity: 8, packaging: 9,
-      productStart: 10, productEnd: 205,
-      unitPrice: 212, amountUSD: 213, amountHKD: 214, series: 215, totalCols: 215,
-    },
-    sched: {
-      orderDate: 1, customer: 2, country: 3, handleBy: 4, poVersion: 5, workshop: 6,
-      originalPO: 7, currentPO: 8, partNo: 9, productName: 10, qty: 11,
-      cartonPack: 12, totalCartons: 13, custPODate: 14, shipDate: 15,
-      markInfo: 20, outerLabel: 21, custLabel: 22, packaging: 24,
-      remark: 27, unitPrice: 28, amount: 29, amountHKD: 30,
-      country2: 33, totalCols: 34,
-    },
-  },
 };
 
 /**
@@ -961,10 +947,19 @@ function extractMoldFactory(notes) {
   return '';
 }
 
-function pasteWriteJaz(wb, raw, poResults, lookup, type) {
+function pasteWriteJaz(wb, raw, poResults, lookup, type, pasteOnly) {
   const XLSX_utils = require('xlsx').utils;
   const isPlastic = type === 'jaz_plastic';
-  const COLS = isPlastic ? JAZ_COLS.plastic : JAZ_COLS.costume;
+  const jwc = isPlastic ? null : require('./jwc-layout').createPlan(raw, poResults);
+  if (jwc && pasteOnly) {
+    const {transferIndex,reconcileTransfers} = require('./jwc-layout');
+    const index = transferIndex(jwc.order);
+    for (const po of poResults) {
+      po.items = po.items.map(({balanceFormula,...item})=>item);
+      po.items = reconcileTransfers(jwc,po,index).items;
+    }
+  }
+  const orderCols = isPlastic ? JAZ_COLS.plastic.order : jwc.order.cols;
 
   // sheet 名字
   const orderSheet = isPlastic ? 'CMW+NER+PKW接单' : 'JWC接单';
@@ -972,11 +967,15 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
   const warehouseSheet = isPlastic ? 'CMW+NER+PKW仓排' : 'JWC仓排';
 
   // 读产品列映射 (基于接单 sheet 的 row 2 header)
-  const rawOrderJson = XLSX_utils.sheet_to_json(raw.Sheets[orderSheet], { header: 1 });
+  const rawOrderJson = XLSX_utils.sheet_to_json(raw.Sheets[orderSheet], { header: 1,
+    range: {s:{r:0,c:0},e:{r:1,c:orderCols.totalCols - 1}} });
   const pMap = {};
   const hRow = rawOrderJson[1] || [];
-  for (let c = COLS.order.productStart - 1; c <= Math.min(COLS.order.productEnd - 1, hRow.length - 1); c++) {
-    if (hRow[c]) String(hRow[c]).split('/').forEach(s => { pMap[s.trim()] = c + 1; });
+  for (let c = orderCols.productStart - 1; c <= Math.min(orderCols.productEnd - 1, hRow.length - 1); c++) {
+    if (!hRow[c]) continue;
+    // JWC 的 L/XL 等合码是一个完整货号。
+    const skus = isPlastic ? String(hRow[c]).split('/') : [String(hRow[c])];
+    for (const sku of skus) pMap[sku.trim()] = c + 1;
   }
 
   // 复制接单 sheet 头两行到粘贴用
@@ -994,7 +993,7 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
   }
 
   // 建已有数据索引用于 diff
-  const existingItems = buildJazExistingItemsMap(raw, type);
+  const existingItems = jwc ? {} : buildJazExistingItemsMap(raw, type, jwc);
 
   for (const po of poResults) {
     if (po.client !== 'JAZ' || po.error || !po.items) continue;
@@ -1004,38 +1003,48 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       const productName = prodInfo['名称'] || prodInfo['产品名称'] || item.description || '';
 
       // 路由到 客排 or 仓排
+      const detail = jwc && jwcRules.describe(po, item);
       const isJazPO = /^JAZ\d+/i.test(po.poNumber);
-      const isComp = /^COMP/i.test(item.partNo);
+      const isComp = detail ? detail.comp : /^COMP/i.test(item.partNo);
       // 戏服 COMP 强制客排
       const toWarehouse = !isComp && isJazPO;
-      const targetWs = toWarehouse ? wsWh : wsCust;
+      const destination = jwc && (detail.warehouse ? jwc.wh : jwc.cust);
+      const targetWs = (jwc ? destination === jwc.wh : toWarehouse) ? wsWh : wsCust;
+      const COLS = jwc ? {order:orderCols, sched:destination.cols} : JAZ_COLS.plastic;
+      const workshop = prodInfo['生产车间'] || (isComp ? '湖南' : '华登');
 
       // COMP 半成品特殊字段
       const cartonPack = isComp ? 48 : (item.cartonPack || prodInfo['装箱数'] || 0);
-      const totalCartons = cartonPack ? Math.ceil(item.quantity / cartonPack) : 0;
+      const totalCartons = cartonPack ? (jwc ? item.quantity / cartonPack : Math.ceil(item.quantity / cartonPack)) : 0;
       const markInfo = isComp ? '空白周装箱' : '欠';
       const outerLabel = isComp ? '无' : '欠';
       const custLabel = isComp ? '无' : '欠';
-      const packaging = isComp ? '半成品无包装要求' : (po.packaging || '');
-      const remark = isComp ? (extractMoldFactory(po.notes) || '送去外厂（请查看PO确认工厂）') : '';
+      const packaging = detail ? detail.packaging : isComp ? '半成品无包装要求' : (po.packaging || '');
+      const originalPO = detail ? detail.original : item.divertedFrom?.sourcePO;
+      const remark = detail ? String(item.remark || '').trim()
+        : isComp ? (extractMoldFactory(po.notes) || '送去外厂（请查看PO确认工厂）') : '';
 
       // -- 接单 sheet --
       const oRow = wsOrder.addRow([]);
       setCellRow(oRow, COLS.order.orderDate, po.poDate);
       setCellRow(oRow, COLS.order.shipDate, item.dueDate || po.shipDate);
       setCellRow(oRow, COLS.order.poVersion, po.poVersion);
-      setCellRow(oRow, COLS.order.originalPO, item.divertedFrom ? item.divertedFrom.sourcePO : '');
+      setCellRow(oRow, COLS.order.originalPO, originalPO);
+      if (COLS.order.customerPO) setCellRow(oRow, COLS.order.customerPO, po.customerPO);
       setCellRow(oRow, COLS.order.currentPO, po.poNumber);
       setCellRow(oRow, COLS.order.partNo, item.partNo);
       setCellRow(oRow, COLS.order.quantity, item.quantity);
       setCellRow(oRow, COLS.order.packaging, packaging);
       if (!isPlastic && COLS.order.workshop) {
-        setCellRow(oRow, COLS.order.workshop, isComp ? '湖南' : '华登');
+        setCellRow(oRow, COLS.order.workshop, workshop);
       }
       if (isPlastic && COLS.order.series) {
         setCellRow(oRow, COLS.order.series, series);
       }
-      const pc = matchProdCol(pMap, item.partNo);
+      const pc = isPlastic ? matchProdCol(pMap, item.partNo) : pMap[item.partNo];
+      if (jwc && !pasteOnly && !pc && jwc.order.matrixFormula) {
+        throw Error('JWC接单表头缺少货号 ' + item.partNo + '，请补充对应货号列后再导出，以免公式漏算');
+      }
       if (pc >= 0) setCellRow(oRow, pc, item.quantity);
       setCellRow(oRow, COLS.order.unitPrice, item.unitPrice);
       setCellRow(oRow, COLS.order.amountUSD, item.amount);
@@ -1064,9 +1073,10 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       setCellRow(sRow, COLS.sched.handleBy, '');  // 客跟单 留空，用户填
       setCellRow(sRow, COLS.sched.poVersion, po.poVersion);
       if (!isPlastic && COLS.sched.workshop) {
-        setCellRow(sRow, COLS.sched.workshop, isComp ? '湖南' : '华登');
+        setCellRow(sRow, COLS.sched.workshop, workshop);
       }
-      setCellRow(sRow, COLS.sched.originalPO, item.divertedFrom ? item.divertedFrom.sourcePO : '');
+      setCellRow(sRow, COLS.sched.originalPO, originalPO);
+      if (COLS.sched.customerPO) setCellRow(sRow, COLS.sched.customerPO, po.customerPO);
       setCellRow(sRow, COLS.sched.currentPO, po.poNumber);
       setCellRow(sRow, COLS.sched.partNo, item.partNo);
       setCellRow(sRow, COLS.sched.productName, productName);
@@ -1079,6 +1089,8 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       setCellRow(sRow, COLS.sched.outerLabel, outerLabel);
       setCellRow(sRow, COLS.sched.custLabel, custLabel);
       setCellRow(sRow, COLS.sched.packaging, packaging);
+      if (detail) sRow.jwcDetail = detail;
+      if (jwc && pasteOnly) oRow.balanceFormula = sRow.balanceFormula = item.balanceFormula;
       if (remark) setCellRow(sRow, COLS.sched.remark, remark);
       setCellRow(sRow, COLS.sched.unitPrice, item.unitPrice);
       setCellRow(sRow, COLS.sched.amount, item.amount);
@@ -1100,24 +1112,23 @@ function pasteWriteJaz(wb, raw, poResults, lookup, type) {
       sRow.height = 27;
     }
   }
+  if (jwc) {
+    const { placeRows } = require('./jwc-layout');
+    placeRows(wsOrder, jwc.order);
+    placeRows(wsCust, jwc.cust);
+    placeRows(wsWh, jwc.wh);
+  }
 }
 
 /** JAZ 排期里取 PO+SKU 的当前值用于 diff */
-function buildJazExistingItemsMap(raw, type) {
+function buildJazExistingItemsMap(raw, type, jwc) {
   const XLSX_utils = require('xlsx').utils;
   const map = {};
   const isPlastic = type === 'jaz_plastic';
-  // 塑胶 客排/仓排: po=col7(idx6), part=col8(idx7), date=col13(idx12), qty=col10(idx9), price=col26(idx25)
-  // 戏服 客排/仓排: po=col8(idx7), part=col9(idx8), date=col14(idx13), qty=col11(idx10), price=col28(idx27)
   const sheets = isPlastic
-    ? [
-      { name: 'CMW+NER+PKW客排', cols: { po: 6, part: 7, date: 12, qty: 9, price: 25 } },
-      { name: 'CMW+NER+PKW仓排', cols: { po: 6, part: 7, date: 12, qty: 9, price: 25 } },
-    ]
-    : [
-      { name: 'JWC客排', cols: { po: 7, part: 8, date: 13, qty: 10, price: 27 } },
-      { name: 'JWC仓排', cols: { po: 7, part: 8, date: 13, qty: 10, price: 27 } },
-    ];
+    ? ['CMW+NER+PKW客排','CMW+NER+PKW仓排'].map(name => ({name, cols: {po:6, part:7, date:12, qty:9, price:25}}))
+    : [jwc.cust, jwc.wh].map(({name,cols:c}) => ({name, cols: {po:c.currentPO-1, part:c.partNo-1,
+      date:c.custPODate-1, qty:c.qty-1, price:c.unitPrice-1}}));
 
   for (const { name, cols } of sheets) {
     const ws = raw.Sheets[name];

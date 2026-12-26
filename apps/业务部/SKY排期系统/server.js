@@ -112,7 +112,11 @@ app.post('/api/po/upload', uploadPDF.array('files', 50), async (req, res) => {
           const raw = XLSX.readFile(path.join(uploadsDir, templateFiles[0]));
           const { type } = detectWorkbookType(raw);
           const existingPOs = getExistingPOs(raw, type);
-          results.forEach(r => { if (existingPOs.has(r.poNumber)) r.isRevised = true; });
+          results.forEach(r => {
+            const currentPO = type === 'jaz_costume' ? r.internalRef || r.poNumber : r.poNumber;
+            if (existingPOs.has(currentPO)) r.isRevised = true;
+          });
+          if (type === 'jaz_costume') require('./jwc-layout').previewTransfers(raw,results);
         }
       } catch (e) { /* ignore */ }
     }
@@ -195,16 +199,18 @@ app.post('/api/po/write/:sessionId', async (req, res) => {
     const templatePath = path.join(uploadsDir, templateFiles[0]);
 
     // 用 exceljs 写入，保留原文件所有格式
-    const { wb, type, orders } = await writeToExcel(templatePath, session.results, { factory });
+    const { wb, type, orders } = await writeToExcel(templatePath, session.results, { factory, pasteOnly:true });
 
     const exportFile = path.join(exportsDir, `排期_${uuidv4()}.xlsx`);
-    if (type === 'skycastle') {
+    if (type === 'jaz_costume') {
+      await require('./jwc-paste').writeJwcPaste(templatePath, exportFile, wb, orders);
+    } else if (type === 'skycastle') {
       await require('./paste-workbook').writePasteWorkbook(templatePath, exportFile, wb, orders);
     } else {
-      await require('./full-workbook').writeFullWorkbook(templatePath, exportFile, wb, type, session.results, req.body.dateConfirmation);
+      await require('./full-workbook').writeFullWorkbook(templatePath, exportFile, wb, type, orders || session.results, req.body.dateConfirmation);
     }
 
-    res.download(exportFile, `${type === 'skycastle' ? '排期粘贴副本' : '排期_已入录'}_${new Date().toLocaleDateString('zh-CN')}.xlsx`, () => {
+    res.download(exportFile, `${type === 'jaz_costume' ? 'JWC戏服排期粘贴副本' : type === 'skycastle' ? '排期粘贴副本' : '排期_已入录'}_${new Date().toLocaleDateString('zh-CN')}.xlsx`, () => {
       try { fs.unlinkSync(exportFile); } catch (e) { /* ignore */ }
     });
   } catch (err) {

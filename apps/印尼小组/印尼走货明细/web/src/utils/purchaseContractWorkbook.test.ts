@@ -317,6 +317,28 @@ describe('华胜益八列人民币合同', () => {
     expect(saved['!merges']?.map(m => XLSX.utils.encode_range(m))).toContain('A6:H7')
   })
 
+  it('导出的甲乙双方经办人签字线跟随明细增行和合同偏移', async () => {
+    const single = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(single, sheet(1), '购销合同')
+    const combined = combinePurchaseContracts([{ entity: 'HSY', ws: sheet(8) }, { entity: 'HSY', ws: sheet(1) }])
+    for (const [book, rows] of [[single, [35]], [combined, [38, 77]]] as const) {
+      const zip = await JSZip.loadAsync(await (await buildPurchaseContractWorkbook(book)).arrayBuffer())
+      const xml = async (path: string) => new DOMParser().parseFromString(await zip.file(path)!.async('string'), 'application/xml')
+      const cells = Array.from((await xml('xl/worksheets/sheet1.xml')).getElementsByTagName('c'))
+      const styles = await xml('xl/styles.xml')
+      const formats = styles.getElementsByTagName('cellXfs')[0].getElementsByTagName('xf')
+      const borders = styles.getElementsByTagName('borders')[0].getElementsByTagName('border')
+      for (const row of rows) {
+        for (const col of ['B', 'G']) {
+          const cell = cells.find(c => c.getAttribute('r') === col + row)!
+          const format = formats[Number(cell.getAttribute('s'))]
+          const border = borders[Number(format.getAttribute('borderId'))]
+          expect(border.getElementsByTagName('bottom')[0].getAttribute('style')).toBe('thin')
+        }
+      }
+    }
+  })
+
   it('长单自动增行，合并后第二份的供方、日期及金额只引用本单', () => {
     const ws = sheet(8)
     expect(ws.A21.v).toBe('以下空白！')

@@ -214,6 +214,8 @@ export function buildHsyContractSheet(
         top: r === 12 ? medium : thin, bottom: r === upper ? medium : thin,
       } : undefined
       cell.s = { font: { name: '等线', sz, bold: true }, alignment: { horizontal, vertical: 'center', wrapText: r >= 12 || r === 10 }, border }
+      // 经办人签字线用下边框，空白单元格也能显示和打印。
+      if (r === seal + 2 && (col === 'B' || col === 'G')) cell.s.border = { bottom: { ...thin, color: { rgb: '000000' } } }
       if (cell.z) cell.s.numFmt = cell.z
       if (cell.t !== 's' || !cell.v || r < 10) continue
       const width = clause ? 112 : (r === 10 || r === seal) && i === 1 ? 55 : r === seal && i === 6 ? 27 : widths[i]

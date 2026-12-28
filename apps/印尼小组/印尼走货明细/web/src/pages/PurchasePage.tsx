@@ -9,7 +9,7 @@ import { api, type Material, type Dictionaries } from '../api/client'
 import { purchaseItemCodes, resolvePurchaseCustoms } from '../utils/purchaseCustoms'
 import { numToChinese, poCorrectHsyNumber, poLineCurrency, poDetermineEntity, poGenContractNo, PO_ENTITY_META, type PoEntity } from '../utils/poNumber'
 import './PurchasePage.css'
-import { buildPurchaseContractWorkbook, downloadPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
+import { buildHsyContractSheet, buildPurchaseContractWorkbook, downloadPurchaseContractWorkbook, combinePurchaseContracts, formatPurchaseContractFonts, formatPurchaseContractTotals, roundPurchaseContractAmount, setPurchaseContractLineAmounts } from '../utils/purchaseContractWorkbook'
 import PurchaseMaterialPicker from '../components/PurchaseMaterialPicker'
 import { purchaseMaterialBucket, purchaseMaterialLine, purchaseScheduleGroupKey, purchaseScheduleMaterialGroups, purchaseSelectionSource, purchaseSelectionSupplier, type PurchaseMaterialChoice } from '../utils/purchaseMaterialSelection'
 import { linkPurchaseLine, matchingLineSchedules } from '../utils/purchaseScheduleLink'
@@ -282,9 +282,10 @@ function restoreSavedSpoilage(item: PoItem, integerDraft = false): PoItem {
   const spoilageQty = hasSavedSpoilage
     ? Math.max(0, Number(item.spoilage_qty) || 0)
     : Math.round(materialQty * spoilageRate(item.category, materialQty) * 100) / 100
-  const hasSavedPurchaseQty = item.purchase_qty !== null && item.purchase_qty !== undefined
-  const savedPurchaseQty = hasSavedPurchaseQty
-    ? Math.max(0, Number(item.purchase_qty) || 0)
+  // 与采购列表和入库口径一致。旧单可能只保存 qty，明确的零值也必须保留。
+  const recordedQty = item.purchase_qty ?? item.qty
+  const savedPurchaseQty = recordedQty != null
+    ? Math.max(0, Number(recordedQty) || 0)
     : Math.round((materialQty + spoilageQty) * 100) / 100
   const purchaseQty = integerDraft && !Number(item.received_qty) && !Number(item.spare_qty)
     ? roundPurchaseQuantity(savedPurchaseQty) : savedPurchaseQty
@@ -1560,13 +1561,19 @@ export default function PurchasePage() {
         totalAmount: 0,
         totalPurchaseQty: 0,
       }
-      const purchaseQty = Number(it.purchase_qty ?? ((it.material_qty || 0) + (it.spoilage_qty || 0))) || 0
-      cur.totalShipQty += shipQuantity(it)
+      const purchaseQty = Number(it.purchase_qty ?? it.qty ?? ((it.material_qty || 0) + (it.spoilage_qty || 0))) || 0
+      cur.totalShipQty += shipQuantity({ ...it, purchase_qty: purchaseQty })
       cur.totalAmount += purchaseQty * (Number(it.price) || 0)
       cur.totalPurchaseQty += purchaseQty
       merged.set(k, cur)
     }
     const mergedRows = [...merged.values()]
+    if (entity === 'HSY') {
+      const date = v.order_date ? dayjs(v.order_date) : null
+      const ws = buildHsyContractSheet(poNo, supplier, date?.isValid() ? date.toDate() : null,
+        deliveryDay?.isValid() ? deliveryDateCN : '', mergedRows, contractUnitLabel, shipQuantityDigits)
+      return { ws, poNo, supplier, entity }
+    }
     let totalCents = 0
     // 与 Excel 的逐行 ROUND(..., 2) 后求和一致，大写和合计共用此金额。
     mergedRows.forEach(m => totalCents += Math.round(roundPurchaseContractAmount(m.totalAmount || 0) * 100))
@@ -1598,19 +1605,16 @@ export default function PurchasePage() {
     // 交货说明紧接大写金额，避免中间出现无边框的空白格。
     const notesStart = rows.length
     rows.push(['1.  ' + deliveryDateCN + '前交货', ...PAD(7)])
-    rows.push([meta.priceIncludesVAT ? '2.单价已含 13 %增值税，月结 90 天；' : '2.单价为美金单价，月结 90 天；', ...PAD(7)])
+    rows.push(['2.单价为美金单价，月结 90 天；', ...PAD(7)])
     rows.push(['3、货物及部件质量符合国外现行最新标准', ...PAD(7)])
     rows.push(PAD(8))
     rows.push(['注意事项：', ...PAD(7)])
     rows.push(['甲乙双方经过友好协商，就甲方项目中订购以上清单共同达成如下合同条款：', ...PAD(7)])
-    const paymentTerms = entity === 'HSY'
-      ? '一.付款及结算条件:需方在收到PT ROYAL REGENT INDONESIA货款后与供方结算货款;供方在出货后15天内开出 13 %的增值税发票'
-      : '一.付款及结算条件:需方在收到PT ROYAL REGENT INDONESIA货款后与供方结算货款'
+    const paymentTerms = '一.付款及结算条件:需方在收到PT ROYAL REGENT INDONESIA货款后与供方结算货款'
     rows.push([paymentTerms, ...PAD(7)])
     rows.push(['二.包装条款：纸箱打托', ...PAD(7)])
     rows.push(['三.解决合同纠纷的方式：如有异议，经双方协商同意之后，方可修改本合同。', ...PAD(7)])
     rows.push(['四.此合同传真件与正本具有相同法律效力', ...PAD(7)])
-    if (meta.priceIncludesVAT) rows.push(['五.此单价含税及送货运费', ...PAD(7)])
     rows.push(PAD(8))
     rows.push(['甲方盖章：', meta.name, '', '', '乙方盖章：', supplier, '', ''])
     rows.push(['日期：', todayStr, '', '', '日期：', todayStr, '', ''])

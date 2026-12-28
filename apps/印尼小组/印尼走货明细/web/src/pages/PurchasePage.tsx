@@ -282,9 +282,10 @@ function restoreSavedSpoilage(item: PoItem, integerDraft = false): PoItem {
   const spoilageQty = hasSavedSpoilage
     ? Math.max(0, Number(item.spoilage_qty) || 0)
     : Math.round(materialQty * spoilageRate(item.category, materialQty) * 100) / 100
-  const hasSavedPurchaseQty = item.purchase_qty !== null && item.purchase_qty !== undefined
-  const savedPurchaseQty = hasSavedPurchaseQty
-    ? Math.max(0, Number(item.purchase_qty) || 0)
+  // 与采购列表和入库口径一致。旧单可能只保存 qty，明确的零值也必须保留。
+  const recordedQty = item.purchase_qty ?? item.qty
+  const savedPurchaseQty = recordedQty != null
+    ? Math.max(0, Number(recordedQty) || 0)
     : Math.round((materialQty + spoilageQty) * 100) / 100
   const purchaseQty = integerDraft && !Number(item.received_qty) && !Number(item.spare_qty)
     ? roundPurchaseQuantity(savedPurchaseQty) : savedPurchaseQty
@@ -1560,8 +1561,8 @@ export default function PurchasePage() {
         totalAmount: 0,
         totalPurchaseQty: 0,
       }
-      const purchaseQty = Number(it.purchase_qty ?? ((it.material_qty || 0) + (it.spoilage_qty || 0))) || 0
-      cur.totalShipQty += shipQuantity(it)
+      const purchaseQty = Number(it.purchase_qty ?? it.qty ?? ((it.material_qty || 0) + (it.spoilage_qty || 0))) || 0
+      cur.totalShipQty += shipQuantity({ ...it, purchase_qty: purchaseQty })
       cur.totalAmount += purchaseQty * (Number(it.price) || 0)
       cur.totalPurchaseQty += purchaseQty
       merged.set(k, cur)

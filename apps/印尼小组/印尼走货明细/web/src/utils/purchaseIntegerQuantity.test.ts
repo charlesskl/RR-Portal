@@ -96,6 +96,16 @@ it('打开半整数尾差草稿时取整，已有入库/备品和非草稿仍保
   expect(calculate('restoreSavedSpoilage(item, true)', { ...row, spare_qty: 1 }).purchase_qty).toBe(quantity)
 })
 
+it('打开旧单优先采用已保存的采购量，缺失时保留旧字段 qty，明确为零不回退', () => {
+  for (const draft of [true, false]) {
+    const open = (item: Record<string, unknown>) => calculate('restoreSavedSpoilage(item, ' + draft + ')', item)
+    expect(open({ qty: 12, purchase_qty: null }).purchase_qty).toBe(12)
+    expect(open({ qty: 12, purchase_qty: 0 }).purchase_qty).toBe(0)
+    expect(open({ qty: 7, material_qty: 10, spoilage_qty: 2 }).purchase_qty).toBe(7)
+    expect(open({ material_qty: 10, spoilage_qty: 2 }).purchase_qty).toBe(12)
+  }
+})
+
 it('采购量取整不截断千克/吨走货重量', () => {
   const row = { purchase_qty: 2500, net_per_pc: 0.0004, ship_unit: 'TNE' }
   expect(calculate('shipQuantity(item)', row)).toBe(0.001)

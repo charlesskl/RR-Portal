@@ -38,6 +38,20 @@ function context(overrides: Record<string, unknown> = {}) {
 }
 
 describe('purchase merge page flow', () => {
+  it.each([
+    { line: { purchase_qty: null, qty: 12 }, expected: 12 },
+    { line: { purchase_qty: 0, qty: 12 }, expected: 0 },
+    { line: { qty: 7, material_qty: 10, spoilage_qty: 2 }, expected: 7 },
+    { line: { material_qty: 10, spoilage_qty: 2 }, expected: 12 },
+  ])('uses the same purchase quantity for HSY amount, remark and shipping weight: $line', async ({ line, expected }) => {
+    const order = { po_no: '2026900219', items: [{ ...line, price: 2.5, currency: '¥', ship_unit: 'KGM', net_per_pc: 0.25 }] }
+    const c = context({ order, form: { getFieldsValue: () => order }, items: order.items })
+    for (const call of ['buildContractSheet(order)', 'buildContractSheet()']) {
+      const { ws } = await runInContext(call, c)
+      expect([ws.D13.v, ws.G13.v, ws.H13.v, ws.G19.v]).toEqual([expected / 4, expected * 2.5, '数量：' + expected + 'pcs', expected * 2.5])
+    }
+  })
+
   it.each(['IRRIHS0001', 'IRRMHS0001'])('keeps the ten-column USD template for %s', async po_no => {
     const c = context({ order: { po_no, items: [{ purchase_qty: 5, price: 2, currency: 'US$' }] } })
     const { ws } = await runInContext('buildContractSheet(order)', c)

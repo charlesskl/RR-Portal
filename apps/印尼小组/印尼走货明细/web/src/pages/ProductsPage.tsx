@@ -543,17 +543,17 @@ export default function ProductsPage() {
         />
 
         </ConfigProvider>
+        <Modal open={closeRequested && isOpen} title="有未保存的修改" okText="放弃修改并关闭" cancelText="继续编辑"
+          okButtonProps={{ danger: true }} onOk={closeEditor} onCancel={() => setCloseRequested(false)}>
+          当前货号的修改尚未保存。继续编辑后可点击右上角“保存”；放弃修改将丢失本次编辑内容。
+        </Modal>
+        <Modal open={blocker.state === 'blocked' && !savingDetail} title="离开前请确认未保存的修改"
+          okText="放弃修改并离开" cancelText="继续编辑" okButtonProps={{ danger: true }}
+          onOk={() => { if (blocker.state === 'blocked') blocker.proceed() }}
+          onCancel={() => { if (blocker.state === 'blocked') blocker.reset() }}>
+          货号库的修改尚未保存。请继续编辑并保存，或确认放弃修改后离开。
+        </Modal>
       </Drawer>
-      <Modal open={closeRequested && isOpen} title="有未保存的修改" okText="放弃修改并关闭" cancelText="继续编辑"
-        okButtonProps={{ danger: true }} onOk={closeEditor} onCancel={() => setCloseRequested(false)}>
-        当前货号的修改尚未保存。继续编辑后可点击右上角“保存”；放弃修改将丢失本次编辑内容。
-      </Modal>
-      <Modal open={blocker.state === 'blocked' && !savingDetail} title="离开前请确认未保存的修改"
-        okText="放弃修改并离开" cancelText="继续编辑" okButtonProps={{ danger: true }}
-        onOk={() => { if (blocker.state === 'blocked') blocker.proceed() }}
-        onCancel={() => { if (blocker.state === 'blocked') blocker.reset() }}>
-        货号库的修改尚未保存。请继续编辑并保存，或确认放弃修改后离开。
-      </Modal>
     </div>
   )
 }

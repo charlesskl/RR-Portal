@@ -294,7 +294,7 @@ describe('华胜益八列人民币合同', () => {
     expect(ws.H9.v).toBe('2026900001')
     expect(ws.B10.v).toBe('测试供方')
     expect(ws.F12.v).toBe('单 价 (RMB)')
-    expect(ws.E13.v).toBe('公斤')
+    expect(ws.E13.v).toBe('千克')
     expect(ws.G13).toMatchObject({ f: 'ROUND(D13*F13,2)', v: 125 })
     expect(ws.A14.v).toBe('以下空白！')
     expect(ws.G19).toMatchObject({ f: 'SUM(G13:G18)', v: 125 })
@@ -346,6 +346,7 @@ describe('华胜益八列人民币合同', () => {
     expect(ws['!ref']).toBe('A1:H40')
     const book = combinePurchaseContracts([{ entity: 'HSY', ws }, { entity: 'HSY', ws: sheet(1, '第二供方') }])
     const merged = book.Sheets['华胜益']
+    expect(merged.E55.v).toBe('千克')
     expect(merged.G61.f).toBe('SUM(G55:G60)')
     expect(merged.G62.f).toBe('G61')
     expect(merged.G75).toMatchObject({ f: 'B52', v: '第二供方' })

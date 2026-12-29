@@ -142,7 +142,7 @@ export function buildHsyContractSheet(
     put('A' + r, line.code)
     put('B' + r, line.matName)
     put('C' + r, line.spec)
-    put('E' + r, unit === '千克' ? '公斤' : unit)
+    put('E' + r, unit.trim() === '公斤' ? '千克' : unit)
     put('H' + r, '数量：' + Number(line.totalPurchaseQty.toFixed(2)) + 'pcs')
     setPurchaseContractLineAmounts(ws, r, line.totalShipQty, line.totalAmount, quantityDigits(line.unit), line.unit)
     // 按样表省略多余的末尾零，保留系统原有的计算精度。

@@ -38,6 +38,15 @@ function context(overrides: Record<string, unknown> = {}) {
 }
 
 describe('purchase merge page flow', () => {
+  it.each([['KGM', '千克'], ['KG', '千克'], ['公斤', '千克'], ['千克', '千克'], ['PCE', '个']])(
+    '华胜益导出单位 %s 显示为 %s', async (ship_unit, expected) => {
+      const order = { po_no: '2026900219', items: [{ purchase_qty: 10, price: 2, currency: '¥', ship_unit, net_per_pc: 0.5 }] }
+      const { ws } = await runInContext('buildContractSheet(order)', context({ order }))
+      expect(ws.E13.v).toBe(expected)
+      expect(ws.G19.v).toBe(20)
+    },
+  )
+
   it.each([
     { line: { purchase_qty: null, qty: 12 }, expected: 12 },
     { line: { purchase_qty: 0, qty: 12 }, expected: 0 },

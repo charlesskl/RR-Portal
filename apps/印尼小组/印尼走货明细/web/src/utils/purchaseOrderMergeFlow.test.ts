@@ -61,6 +61,21 @@ describe('purchase merge page flow', () => {
     }
   })
 
+  it('华胜益单张和批量导出按物料 ID 填入英文名称与物料编码', async () => {
+    const items = [2, 1].map(material_id => ({ material_id, product_code: 'A', purchase_qty: 5, price: 2, currency: '¥' }))
+    const order = { po_no: '2026900219', items }
+    const c = context({ order, form: { getFieldsValue: () => order }, items,
+      loadPurchaseMaterials: async () => new Map([
+        [1, { id: 1, name_en: 'Top cover blister', material_code: '00130019' }],
+        [2, { id: 2, name_en: 'Cup blister cover', material_code: '13010022' }],
+      ]) })
+    for (const call of ['buildContractSheet(order)', 'buildContractSheet()']) {
+      const { ws } = await runInContext(call, c)
+      expect([ws.I13.v, ws.J13.v, ws.I14.v, ws.J14.v]).toEqual(['Cup blister cover', '13010022', 'Top cover blister', '00130019'])
+      expect(ws.G19.v).toBe(20)
+    }
+  })
+
   it.each(['IRRIHS0001', 'IRRMHS0001'])('keeps the ten-column USD template for %s', async po_no => {
     const c = context({ order: { po_no, items: [{ purchase_qty: 5, price: 2, currency: 'US$' }] } })
     const { ws } = await runInContext('buildContractSheet(order)', c)

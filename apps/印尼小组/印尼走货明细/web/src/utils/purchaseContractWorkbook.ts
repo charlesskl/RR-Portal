@@ -83,6 +83,8 @@ export function formatPurchaseContractTotals(ws: XLSX.WorkSheet, sumRow: number)
 interface HsyContractLine {
   code: string
   matName: string
+  nameEn?: string
+  materialCode?: string
   spec: string
   unit: string
   totalShipQty: number
@@ -102,7 +104,8 @@ export function buildHsyContractSheet(
   const upper = sum + 1
   const seal = sum + 14
   const end = seal + 4
-  const widths = [17, 17, 14.75, 14.75, 14.75, 14.75, 14.75, 14.75]
+  const widths = [17, 17, 14.75, 14.75, 14.75, 14.75, 14.75, 14.75, 32, 16]
+  // 合同正文仍占 A:H，黄色辅助列只覆盖表头和实际物料行。
   const ws = XLSX.utils.aoa_to_sheet(Array.from({ length: end }, () => Array(8).fill('')))
   ws['!cols'] = widths.map(width => ({ width }))
   const heights = [13.5, 13.5, 25.5, 18.75, 18.75, 13.5, 13.5, 22.5, 18, 18, 15.75, 29]
@@ -132,8 +135,8 @@ export function buildHsyContractSheet(
   put('B10', supplier)
   put('G10', '日期：')
   put('H10', date, undefined, 'yyyy/m/d')
-  const headers = ['货 号', '货 品 名 称', '规格型号', '数量', '单位', '单 价 (RMB)', '金额', '备 注']
-  headers.forEach((title, i) => put(XLSX.utils.encode_col(i) + 12, title))
+  const headers = ['货 号', '货 品 名 称', '规格型号', '数量', '单位', '单 价 (RMB)', '金额', '备 注', '英文名称', '物料编码']
+  XLSX.utils.sheet_add_aoa(ws, [headers], { origin: 'A12' })
 
   let cents = 0
   lines.forEach((line, i) => {
@@ -144,6 +147,8 @@ export function buildHsyContractSheet(
     put('C' + r, line.spec)
     put('E' + r, unit.trim() === '公斤' ? '千克' : unit)
     put('H' + r, '数量：' + Number(line.totalPurchaseQty.toFixed(2)) + 'pcs')
+    put('I' + r, line.nameEn ?? '')
+    put('J' + r, String(line.materialCode ?? ''), undefined, '@')
     setPurchaseContractLineAmounts(ws, r, line.totalShipQty, line.totalAmount, quantityDigits(line.unit), line.unit)
     // 按样表省略多余的末尾零，保留系统原有的计算精度。
     if (unit === '千克' || unit === '公斤') ws['D' + r].z = '0.0#'
@@ -200,20 +205,22 @@ export function buildHsyContractSheet(
     if (detail) rows[r - 1].hpt = 48
     if (r === blank) rows[r - 1].hpt = 28.5
     if (r === sum || r === upper) rows[r - 1].hpt = 18
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < widths.length; i++) {
       const col = XLSX.utils.encode_col(i)
       const cell = ws[col + r]
+      if (!cell) continue
       const sz = r === 3 ? 20 : r === 4 || r === 5 ? 14 : r === 6 ? 18
         : r === 9 || r === 10 ? 13 : detail && i === 0 ? 11 : 12
       let horizontal = 'center'
       if (r === 9 || r === 10) horizontal = i === 0 || i === 6 ? 'right' : 'left'
       if (clause || (r === upper && col === 'G')) horizontal = 'left'
       if (signature && (r === seal || r === end || r === seal + 2)) horizontal = i === 0 || i === 5 ? 'right' : 'left'
-      const border = r >= 12 && r <= upper + 3 ? {
+      const border = i < 8 && r >= 12 && r <= upper + 3 ? {
         left: i === 0 && r <= upper ? medium : thin, right: i === 7 && r <= upper ? medium : thin,
         top: r === 12 ? medium : thin, bottom: r === upper ? medium : thin,
       } : undefined
       cell.s = { font: { name: '等线', sz, bold: true }, alignment: { horizontal, vertical: 'center', wrapText: r >= 12 || r === 10 }, border }
+      if (i >= 8) cell.s.fill = { patternType: 'solid', fgColor: { rgb: 'FFFF00' } }
       // 经办人签字线用下边框，空白单元格也能显示和打印。
       if (r === seal + 2 && (col === 'B' || col === 'G')) cell.s.border = { bottom: { ...thin, color: { rgb: '000000' } } }
       if (cell.z) cell.s.numFmt = cell.z

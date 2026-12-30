@@ -38,6 +38,15 @@ function context(overrides: Record<string, unknown> = {}) {
 }
 
 describe('purchase merge page flow', () => {
+  it.each([['KGM', '千克'], ['KG', '千克'], ['公斤', '千克'], ['千克', '千克'], ['PCE', '个']])(
+    '华胜益导出单位 %s 显示为 %s', async (ship_unit, expected) => {
+      const order = { po_no: '2026900219', items: [{ purchase_qty: 10, price: 2, currency: '¥', ship_unit, net_per_pc: 0.5 }] }
+      const { ws } = await runInContext('buildContractSheet(order)', context({ order }))
+      expect(ws.E13.v).toBe(expected)
+      expect(ws.G19.v).toBe(20)
+    },
+  )
+
   it.each([
     { line: { purchase_qty: null, qty: 12 }, expected: 12 },
     { line: { purchase_qty: 0, qty: 12 }, expected: 0 },
@@ -49,6 +58,21 @@ describe('purchase merge page flow', () => {
     for (const call of ['buildContractSheet(order)', 'buildContractSheet()']) {
       const { ws } = await runInContext(call, c)
       expect([ws.D13.v, ws.G13.v, ws.H13.v, ws.G19.v]).toEqual([expected / 4, expected * 2.5, '数量：' + expected + 'pcs', expected * 2.5])
+    }
+  })
+
+  it('华胜益单张和批量导出按物料 ID 填入英文名称与物料编码', async () => {
+    const items = [2, 1].map(material_id => ({ material_id, product_code: 'A', purchase_qty: 5, price: 2, currency: '¥' }))
+    const order = { po_no: '2026900219', items }
+    const c = context({ order, form: { getFieldsValue: () => order }, items,
+      loadPurchaseMaterials: async () => new Map([
+        [1, { id: 1, name_en: 'Top cover blister', material_code: '00130019' }],
+        [2, { id: 2, name_en: 'Cup blister cover', material_code: '13010022' }],
+      ]) })
+    for (const call of ['buildContractSheet(order)', 'buildContractSheet()']) {
+      const { ws } = await runInContext(call, c)
+      expect([ws.I13.v, ws.J13.v, ws.I14.v, ws.J14.v]).toEqual(['Cup blister cover', '13010022', 'Top cover blister', '00130019'])
+      expect(ws.G19.v).toBe(20)
     }
   })
 

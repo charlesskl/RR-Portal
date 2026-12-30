@@ -280,21 +280,46 @@ describe('按采购主体合并合同', () => {
   })
 })
 
-describe('华胜益八列人民币合同', () => {
+describe('华胜益人民币合同', () => {
   const line = { code: 'A01', matName: '材料', spec: '测试规格', unit: 'KGM',
     totalShipQty: 12.5, totalAmount: 125, totalPurchaseQty: 100 }
   const sheet = (count: number, supplier = '测试供方') => buildHsyContractSheet(
     '2026900001', supplier, new Date(2026, 11, 25), '2027年1月8日', Array(count).fill(line), () => '千克', () => 2)
 
+  it('单张和按主体合并导出均保留黄色辅助列和编码前导零', async () => {
+    const first = buildHsyContractSheet('2026900002', '供方', null, '', [
+      { ...line, nameEn: 'Top cover blister', materialCode: '00130019' }, line,
+    ], () => '千克', () => 2)
+    const single = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(single, first, '购销合同')
+    const batch = combinePurchaseContracts([{ entity: 'HSY', ws: sheet(8) }, { entity: 'HSY', ws: first }])
+    for (const [book, offset] of [[single, 0], [batch, 42]] as const) {
+      const blob = await buildPurchaseContractWorkbook(book)
+      const saved = XLSX.read(await blob.arrayBuffer(), { type: 'array', cellStyles: true })
+      const ws = saved.Sheets[saved.SheetNames[0]]
+      expect(ws['I' + (offset + 12)].v).toBe('英文名称')
+      expect(ws['J' + (offset + 12)].v).toBe('物料编码')
+      expect(ws['I' + (offset + 13)].v).toBe('Top cover blister')
+      expect(ws['J' + (offset + 13)]).toMatchObject({ t: 's', v: '00130019' })
+      for (const col of ['I', 'J']) {
+        for (const row of [12, 13, 14]) {
+          expect(ws[col + (offset + row)].s.fgColor.rgb).toBe('FFFF00')
+        }
+        expect(ws[col + (offset + 14)].v).toBe('')
+        expect(ws[col + (offset + 15)]).toBeUndefined()
+      }
+    }
+  })
+
   it('保持样表行列、条款、联动金额和双方签章', async () => {
     const ws = sheet(1)
-    expect(ws['!ref']).toBe('A1:H37')
+    expect(ws['!ref']).toBe('A1:J37')
     expect(ws.A3.v).toBe('深圳市华胜益出口贸易有限公司')
     expect(ws.A6.v).toBe('购销合同')
     expect(ws.H9.v).toBe('2026900001')
     expect(ws.B10.v).toBe('测试供方')
     expect(ws.F12.v).toBe('单 价 (RMB)')
-    expect(ws.E13.v).toBe('公斤')
+    expect(ws.E13.v).toBe('千克')
     expect(ws.G13).toMatchObject({ f: 'ROUND(D13*F13,2)', v: 125 })
     expect(ws.A14.v).toBe('以下空白！')
     expect(ws.G19).toMatchObject({ f: 'SUM(G13:G18)', v: 125 })
@@ -343,9 +368,10 @@ describe('华胜益八列人民币合同', () => {
     const ws = sheet(8)
     expect(ws.A21.v).toBe('以下空白！')
     expect(ws.G22).toMatchObject({ f: 'SUM(G13:G21)', v: 1000 })
-    expect(ws['!ref']).toBe('A1:H40')
+    expect(ws['!ref']).toBe('A1:J40')
     const book = combinePurchaseContracts([{ entity: 'HSY', ws }, { entity: 'HSY', ws: sheet(1, '第二供方') }])
     const merged = book.Sheets['华胜益']
+    expect(merged.E55.v).toBe('千克')
     expect(merged.G61.f).toBe('SUM(G55:G60)')
     expect(merged.G62.f).toBe('G61')
     expect(merged.G75).toMatchObject({ f: 'B52', v: '第二供方' })
